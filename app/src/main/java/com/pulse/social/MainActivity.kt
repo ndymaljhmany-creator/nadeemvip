@@ -7,18 +7,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
@@ -29,7 +23,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -43,13 +36,11 @@ import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
-import kotlinx.coroutines.launch
 
 private val EmeraldDeep = Color(0xFF0D5C54)
 private val EmeraldBright = Color(0xFF0F766E)
 private val SkyVibrant = Color(0xFF0284C7)
 private val GoldAccent = Color(0xFFD4AF37)
-private val LoveRose = Color(0xFFE11D48)
 private val CanvasMist = Color(0xFFF6FAF9)
 private val CardPure = Color(0xFFFFFFFF)
 private val SoftTint = Color(0xFFEAF4F2)
@@ -72,15 +63,6 @@ private fun buildChatId(emailA: String, emailB: String): String {
     val b = normalizeEmail(emailB)
     return if (a <= b) "${a.replace("/", "_")}__${b.replace("/", "_")}"
     else "${b.replace("/", "_")}__${a.replace("/", "_")}"
-}
-
-private fun isBlockedEitherWay(
-    otherEmail: String,
-    myBlockedEmails: Set<String>,
-    otherBlockedEmails: Set<String>
-): Boolean {
-    val cleanOther = normalizeEmail(otherEmail)
-    return cleanOther in myBlockedEmails || cleanOther in otherBlockedEmails
 }
 
 data class NadeemUserProfile(
@@ -334,14 +316,11 @@ private fun MediaPreviewBox(
     val surfaceBg = if (lightText) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant
     val textTint = if (lightText) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
 
-    val prefix = if (dataSaver) {
-        "توفير البيانات — رابط: "
-    } else if (mediaType.equals("VIDEO", true)) {
-        "فيديو: "
-    } else if (mediaType.equals("IMAGE", true)) {
-        "صورة: "
-    } else {
-        "رابط: "
+    val prefix = when {
+        dataSaver -> "توفير البيانات — رابط: "
+        mediaType.equals("VIDEO", true) -> "فيديو: "
+        mediaType.equals("IMAGE", true) -> "صورة: "
+        else -> "رابط: "
     }
 
     Surface(
@@ -900,7 +879,10 @@ private fun PostCommentsDialog(
                                                 .document(c.id)
                                                 .delete()
                                             db.collection("posts").document(post.id)
-                                                .update("commentsCount", FieldValue.increment(-1))
+                                                .set(
+                                                    mapOf("commentsCount" to FieldValue.increment(-1)),
+                                                    SetOptions.merge()
+                                                )
                                         }
                                     ) {
                                         Icon(
@@ -944,7 +926,10 @@ private fun PostCommentsDialog(
                                         )
                                     )
                                 db.collection("posts").document(post.id)
-                                    .update("commentsCount", FieldValue.increment(1))
+                                    .set(
+                                        mapOf("commentsCount" to FieldValue.increment(1)),
+                                        SetOptions.merge()
+                                    )
                                 commentInput = ""
                             }
                         }
@@ -967,3 +952,81 @@ private fun PostCommentsDialog(
 }
 
 @Composable
+private fun FeedAndStoriesTab(
+    userId: String,
+    userEmail: String,
+    myProfile: NadeemUserProfile,
+    usersByEmail: Map<String, NadeemUserProfile>,
+    myBlockedEmails: Set<String>,
+    usersWhoBlockedMe: Set<String>,
+    onOpenLink: (String) -> Unit,
+    db: FirebaseFirestore
+) {
+    Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+        Text("تبويب الرئيسية والقصص — بانتظار إكمال المحتوى")
+    }
+}
+
+@Composable
+private fun SocialAndGroupsTab(
+    userId: String,
+    userEmail: String,
+    myProfile: NadeemUserProfile,
+    usersByEmail: Map<String, NadeemUserProfile>,
+    incomingRequests: List<NadeemFriendRequest>,
+    myBlockedEmails: Set<String>,
+    usersWhoBlockedMe: Set<String>,
+    db: FirebaseFirestore,
+    onOpenChat: (String) -> Unit
+) {
+    Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+        Text("تبويب المجتمع والمجموعات — بانتظار إكمال المحتوى")
+    }
+}
+
+@Composable
+private fun MessengerWideTab(
+    userId: String,
+    userEmail: String,
+    myProfile: NadeemUserProfile,
+    usersByEmail: Map<String, NadeemUserProfile>,
+    myBlockedEmails: Set<String>,
+    usersWhoBlockedMe: Set<String>,
+    initialPartnerEmail: String,
+    onPartnerChange: (String) -> Unit,
+    onOpenLink: (String) -> Unit,
+    db: FirebaseFirestore
+) {
+    Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+        Text("تبويب الرسائل — بانتظار إكمال المحتوى")
+    }
+}
+
+@Composable
+private fun FacebookStyleProfileTab(
+    userId: String,
+    userEmail: String,
+    profile: NadeemUserProfile,
+    db: FirebaseFirestore,
+    onGoToFeed: () -> Unit,
+    onGoToPrivacy: () -> Unit,
+    onOpenLink: (String) -> Unit,
+    onOpenChat: (String) -> Unit
+) {
+    Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+        Text("تبويب الملف الشخصي — بانتظار إكمال المحتوى")
+    }
+}
+
+@Composable
+private fun SettingsAndPrivacyHubTab(
+    userId: String,
+    userEmail: String,
+    profile: NadeemUserProfile,
+    db: FirebaseFirestore,
+    onSignOut: () -> Unit
+) {
+    Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+        Text("تبويب الإعدادات والخصوصية — بانتظار إكمال المحتوى")
+    }
+}
