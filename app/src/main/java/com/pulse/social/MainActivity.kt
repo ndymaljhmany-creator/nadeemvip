@@ -960,6 +960,7 @@ private fun NadeemMainScreen(
         mutableStateListOf<PostItem>()
     }
 
+    // إزالة الأشخاص الوهميين: القائمة تبدأ فارغة وتُعرض الحقيقيون فقط
     val people = remember {
         mutableStateListOf<FriendItem>()
     }
@@ -2893,4 +2894,1205 @@ private fun NadeemFullChatScreen(
                                 onClick = {
                                     chatVideoPicker.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                    
+                                    )
+                                }
+                            ) {
+                                Icon(Icons.Outlined.Videocam, contentDescription = "إرسال فيديو", tint = MauveDark)
+                            }
+                            IconButton(
+                                onClick = {
+                                    chatImagePicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
+                            ) {
+                                Icon(Icons.Outlined.Image, contentDescription = "إرسال صورة", tint = MauvePrimary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showFriendInfoDialog) {
+        AlertDialog(
+            onDismissRequest = { showFriendInfoDialog = false },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = CardSurface,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(MauveLight),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = friend.name.take(1),
+                            color = MauveDark,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(friend.name, fontWeight = FontWeight.ExtraBold, color = TextDark, fontSize = 17.sp)
+                        Text("المدينة: ${friend.city} • ${friend.mutualFriends} أصدقاء مشتركين", fontSize = 12.sp, color = TextMuted)
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "إعدادات المحادثة والخصوصية",
+                        fontWeight = FontWeight.Bold,
+                        color = MauveDark,
+                        fontSize = 14.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("كتم إشعارات المحادثة", fontSize = 13.sp, color = TextDark)
+                        Switch(
+                            checked = friend.isMuted,
+                            onCheckedChange = { checked ->
+                                onUpdateFriendSettings(friend.copy(isMuted = checked))
+                            },
+                            colors = SwitchDefaults.colors(checkedTrackColor = MauvePrimary)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("خصوصية إخفاء حالة النشاط", fontSize = 13.sp, color = TextDark)
+                        Switch(
+                            checked = friend.hideStatus,
+                            onCheckedChange = { checked ->
+                                onUpdateFriendSettings(friend.copy(hideStatus = checked))
+                            },
+                            colors = SwitchDefaults.colors(checkedTrackColor = MauvePrimary)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("حظر هذا المستخدم", fontSize = 13.sp, color = LoveColor, fontWeight = FontWeight.Bold)
+                        Switch(
+                            checked = friend.isBlocked,
+                            onCheckedChange = { checked ->
+                                onUpdateFriendSettings(friend.copy(isBlocked = checked))
+                            },
+                            colors = SwitchDefaults.colors(checkedTrackColor = LoveColor)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                showChatSearchBar = true
+                                showFriendInfoDialog = false
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("بحث بالرسائل", fontSize = 12.sp, color = MauveDark, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onBubblesChange(emptyList())
+                                showFriendInfoDialog = false
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("مسح الدردشة", fontSize = 12.sp, color = LoveColor, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showFriendInfoDialog = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = MauvePrimary),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("تم", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun FacebookStyleFriendsTab(
+    people: MutableList<FriendItem>,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    innerPadding: PaddingValues,
+    onOpenChat: (FriendItem) -> Unit,
+    onStartCall: (FriendItem, Boolean) -> Unit
+) {
+    var filterMode by remember { mutableIntStateOf(0) }
+
+    val q = searchQuery.trim()
+    val filteredPeople = people.filter { item ->
+        q.isEmpty() ||
+            item.name.contains(q, ignoreCase = true) ||
+            item.city.contains(q, ignoreCase = true)
+    }
+
+    val friendsList = filteredPeople.filter { it.isFriend }
+    val suggestionsList = filteredPeople.filter { !it.isFriend }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text(
+                text = "الأصدقاء",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = TextDark
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                placeholder = { Text("ابحث عن صديق بالاسم أو المدينة...", fontSize = 13.sp, color = TextMuted) },
+                leadingIcon = {
+                    Icon(Icons.Outlined.Search, contentDescription = null, tint = MauvePrimary)
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchQueryChange("") }) {
+                            Icon(Icons.Filled.Close, contentDescription = "مسح البحث", tint = TextMuted)
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MauvePrimary,
+                    unfocusedBorderColor = MauvePrimary.copy(alpha = 0.25f),
+                    focusedContainerColor = CardSurface,
+                    unfocusedContainerColor = CardSurface
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = filterMode == 0,
+                    onClick = { filterMode = 0 },
+                    label = { Text("الكل", fontWeight = FontWeight.Bold) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MauvePrimary,
+                        selectedLabelColor = Color.White
+                    )
+                )
+                FilterChip(
+                    selected = filterMode == 1,
+                    onClick = { filterMode = 1 },
+                    label = { Text("أصدقائي (${friendsList.size})", fontWeight = FontWeight.Bold) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MauvePrimary,
+                        selectedLabelColor = Color.White
+                    )
+                )
+                FilterChip(
+                    selected = filterMode == 2,
+                    onClick = { filterMode = 2 },
+                    label = { Text("إضافة صديق", fontWeight = FontWeight.Bold) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MauvePrimary,
+                        selectedLabelColor = Color.White
+                    )
+                )
+            }
+        }
+
+        if (filteredPeople.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = CardSurface,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "لا يوجد أشخاص وهميون في القائمة حالياً، وستظهر الحسابات الحقيقية هنا عند إضافتها أو ربط قاعدة البيانات.",
+                        color = TextMuted,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(20.dp)
+                    )
+                }
+            }
+        }
+
+        if (filterMode == 0 || filterMode == 1) {
+            if (friendsList.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "قائمة الأصدقاء",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MauveDark
+                    )
+                }
+            }
+            items(friendsList, key = { "friend_${it.id}" }) { friend ->
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = CardSurface,
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(MauveLight),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = friend.name.take(1),
+                                color = MauveDark,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = friend.name,
+                                fontWeight = FontWeight.Bold,
+                                color = TextDark,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${friend.mutualFriends} أصدقاء مشتركين • ${friend.city}",
+                                fontSize = 12.sp,
+                                color = TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = { onStartCall(friend, false) },
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Call,
+                                contentDescription = "اتصال صوتي",
+                                tint = MauvePrimary
+                            )
+                        }
+                        IconButton(
+                            onClick = { onStartCall(friend, true) },
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Videocam,
+                                contentDescription = "مكالمة فيديو",
+                                tint = MauveDark
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MauvePrimary,
+                            modifier = Modifier.clickable { onOpenChat(friend) }
+                        ) {
+                            Text(
+                                text = "مراسلة",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                softWrap = false,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (filterMode == 0 || filterMode == 2) {
+            if (suggestionsList.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "أشخاص قد تعرفهم (إضافة صديق)",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MauveDark
+                    )
+                }
+            }
+            items(suggestionsList, key = { "sug_${it.id}" }) { person ->
+                val idx = people.indexOfFirst { it.id == person.id }
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = CardSurface,
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(MauveLight),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = person.name.take(1),
+                                color = MauveDark,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = person.name,
+                                fontWeight = FontWeight.Bold,
+                                color = TextDark,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${person.mutualFriends} أصدقاء مشتركين • ${person.city}",
+                                fontSize = 12.sp,
+                                color = TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                if (idx != -1) {
+                                    val current = people[idx]
+                                    val nextRequested = !current.isRequested
+                                    people[idx] = current.copy(
+                                        isRequested = nextRequested,
+                                        isFriend = nextRequested
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (person.isFriend) MauveLight else MauvePrimary,
+                                contentColor = if (person.isFriend) MauveDark else Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (person.isFriend) Icons.Filled.Check else Icons.Filled.PersonAdd,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (person.isFriend) "صديق" else "إضافة صديق",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                softWrap = false,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FacebookStyleGroupsTab(
+    groups: MutableList<GroupItem>,
+    innerPadding: PaddingValues,
+    onCreateGroupClick: () -> Unit,
+    onOpenGroupChat: (GroupItem) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "المجموعات",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = TextDark
+                )
+                Button(
+                    onClick = onCreateGroupClick,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MauvePrimary),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("إنشاء مجموعة", fontWeight = FontWeight.Bold, fontSize = 13.sp, softWrap = false, maxLines = 1)
+                }
+            }
+        }
+
+        if (groups.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = CardSurface,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "لا توجد مجموعات حالياً. اضغط على (إنشاء مجموعة) لبدء مجموعة جديدة.",
+                        color = TextMuted,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(20.dp)
+                    )
+                }
+            }
+        }
+
+        items(groups, key = { it.id }) { group ->
+            val idx = groups.indexOfFirst { it.id == group.id }
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = CardSurface,
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenGroupChat(group) }
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(50.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(group.accentColor),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Groups,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = group.name,
+                                fontWeight = FontWeight.Bold,
+                                color = TextDark,
+                                fontSize = 16.sp
+                            )
+                            Text(
+                                text = "${group.membersCount} عضو",
+                                fontSize = 12.sp,
+                                color = MauvePrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                if (idx != -1) {
+                                    val cur = groups[idx]
+                                    val nextJoined = !cur.isJoined
+                                    groups[idx] = cur.copy(
+                                        isJoined = nextJoined,
+                                        membersCount = if (nextJoined) cur.membersCount + 1 else (cur.membersCount - 1).coerceAtLeast(1)
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (group.isJoined) MauveLight else MauvePrimary,
+                                contentColor = if (group.isJoined) MauveDark else Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = if (group.isJoined) "منضم" else "انضمام",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                softWrap = false,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = group.description,
+                        fontSize = 13.sp,
+                        color = TextMuted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FacebookStyleNotificationsTab(
+    notifications: List<AppNotification>,
+    innerPadding: PaddingValues,
+    onMarkAllRead: () -> Unit,
+    onNotificationClick: (AppNotification) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "الإشعارات",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = TextDark
+                )
+                TextButton(onClick = onMarkAllRead) {
+                    Text(
+                        text = "قراءة الكل",
+                        color = MauvePrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        }
+
+        if (notifications.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = CardSurface,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "لا توجد إشعارات حالياً.",
+                        color = TextMuted,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(20.dp)
+                    )
+                }
+            }
+        }
+
+        items(notifications, key = { it.id }) { item ->
+            val icon = when (item.kind) {
+                NotificationKind.LIKE -> Icons.Filled.ThumbUp
+                NotificationKind.LOVE -> Icons.Filled.Favorite
+                NotificationKind.COMMENT -> Icons.Filled.ModeComment
+                NotificationKind.FRIEND -> Icons.Filled.PersonAdd
+                NotificationKind.MESSAGE -> Icons.Filled.Chat
+                NotificationKind.GROUP -> Icons.Filled.Groups
+            }
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = if (item.isRead) CardSurface else MauveLight.copy(alpha = 0.65f),
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onNotificationClick(item) }
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(if (item.kind == NotificationKind.LOVE) LoveColor else MauvePrimary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.title,
+                            fontWeight = FontWeight.Bold,
+                            color = TextDark,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            text = item.body,
+                            color = TextMuted,
+                            fontSize = 13.sp
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = item.timeAgo,
+                            color = MauveDark,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (!item.isRead) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(MauvePrimary)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        color = CardSurface,
+        shape = RoundedCornerShape(20.dp),
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = title,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = MauveDark,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = MauvePrimary, modifier = Modifier.size(22.dp))
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold, color = TextDark, fontSize = 14.sp)
+            Text(subtitle, fontSize = 12.sp, color = TextMuted)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = MauvePrimary)
+        )
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    icon: ImageVector,
+    title: String,
+    valueText: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = MauvePrimary, modifier = Modifier.size(22.dp))
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(title, fontWeight = FontWeight.SemiBold, color = TextDark, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Text(valueText, fontSize = 12.sp, color = MauveDark, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.width(4.dp))
+        Icon(Icons.Outlined.ChevronLeft, contentDescription = null, tint = TextMuted, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun FacebookStyleFullProfileTab(
+    userName: String,
+    userEmail: String,
+    bio: String,
+    city: String,
+    avatarUri: String?,
+    coverUri: String?,
+    friendsCount: Int,
+    groupsCount: Int,
+    postsCount: Int,
+    innerPadding: PaddingValues,
+    onPickAvatarClick: () -> Unit,
+    onPickCoverClick: () -> Unit,
+    onPreviewImageUri: (String?, String) -> Unit,
+    onEditProfileClick: () -> Unit,
+    onOpenSettingsClick: () -> Unit,
+    onLogout: () -> Unit
+) {
+    val context = LocalContext.current
+    val avatarBitmap by remember(avatarUri) {
+        mutableStateOf(loadImageBitmapFromUri(context, avatarUri))
+    }
+    val coverBitmap by remember(coverUri) {
+        mutableStateOf(loadImageBitmapFromUri(context, coverUri))
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding)
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            color = CardSurface,
+            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+            shadowElevation = 3.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(bottom = 18.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(152.dp)
+                        .clickable {
+                            if (coverBitmap != null) onPreviewImageUri(coverUri, "صورة الغلاف")
+                        }
+                ) {
+                    if (coverBitmap != null) {
+                        Image(
+                            bitmap = coverBitmap!!,
+                            contentDescription = "صورة الغلاف",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(MauveDark, MauvePrimary, MauveAccent)
+                                    )
+                                )
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.Black.copy(alpha = 0.52f),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(10.dp)
+                            .clickable(onClick = onPickCoverClick)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CameraAlt,
+                                contentDescription = "تغيير الغلاف",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "تغيير الغلاف",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .offset(y = (-46).dp)
+                            .size(96.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .background(MauvePrimary)
+                                .border(4.dp, CardSurface, CircleShape)
+                                .clickable {
+                                    if (avatarBitmap != null) onPreviewImageUri(avatarUri, "الصورة الشخصية")
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (avatarBitmap != null) {
+                                Image(
+                                    bitmap = avatarBitmap!!,
+                                    contentDescription = "الصورة الشخصية",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Text(
+                                    text = userName.take(1).ifEmpty { "ن" },
+                                    color = Color.White,
+                                    fontSize = 36.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = MauvePrimary,
+                            shadowElevation = 3.dp,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(32.dp)
+                                .border(2.dp, CardSurface, CircleShape)
+                                .clickable(onClick = onPickAvatarClick)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.CameraAlt,
+                                    contentDescription = "تغيير الصورة الشخصية",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Column(modifier = Modifier.offset(y = (-34).dp)) {
+                        Text(
+                            text = userName,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TextDark
+                        )
+                        Text(userEmail, fontSize = 13.sp, color = TextMuted)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(bio, fontSize = 14.sp, color = TextDark, lineHeight = 20.sp)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.LocationOn,
+                                contentDescription = null,
+                                tint = MauvePrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("يقيم في $city", fontSize = 13.sp, color = TextMuted)
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("$friendsCount", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = MauveDark)
+                                Text("أصدقاء", fontSize = 12.sp, color = TextMuted)
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("$groupsCount", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = MauveDark)
+                                Text("مجموعات", fontSize = 12.sp, color = TextMuted)
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("$postsCount", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = MauveDark)
+                                Text("منشورات", fontSize = 12.sp, color = TextMuted)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = onEditProfileClick,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MauvePrimary),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("تعديل الملف", fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, softWrap = false)
+                            }
+
+                            OutlinedButton(
+                                onClick = onOpenSettingsClick,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                            ) {
+                                Icon(Icons.Filled.Settings, contentDescription = null, tint = MauveDark, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("الإعدادات", fontWeight = FontWeight.Bold, color = MauveDark, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Surface(
+            color = CardSurface,
+            shape = RoundedCornerShape(20.dp),
+            shadowElevation = 2.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp)
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text(
+                    text = "تفاصيل الحساب",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MauveDark
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text("• الاسم الكامل: $userName", fontSize = 14.sp, color = TextDark)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text("• البريد الإلكتروني: $userEmail", fontSize = 14.sp, color = TextDark)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text("• مكان الإقامة: $city", fontSize = 14.sp, color = TextDark)
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                OutlinedButton(
+                    onClick = onLogout,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, tint = MauveDark)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("تسجيل الخروج", color = MauveDark, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NadeemCallDialog(
+    contactName: String,
+    isVideoCall: Boolean,
+    onDismiss: () -> Unit
+) {
+    var isMuted by remember { mutableStateOf(false) }
+    var isCameraOn by remember { mutableStateOf(isVideoCall) }
+    var isSpeakerOn by remember { mutableStateOf(isVideoCall) }
+    var secondsElapsed by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1000L)
+            secondsElapsed++
+        }
+    }
+
+    val mins = secondsElapsed / 60
+    val secs = secondsElapsed % 60
+    val formattedTime = String.format(Locale.US, "%02d:%02d", mins, secs)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MauveDark,
+        title = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (isVideoCall) "مكالمة فيديو عبر نديم" else "مكالمة صوتية عبر نديم",
+                    color = MauveLight,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = contactName,
+                    color = Color.White,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = formattedTime,
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 14.sp
+                )
+            }
+        },
+        text = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(110.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(MauveAccent, MauvePrimary)
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isVideoCall && isCameraOn) Icons.Filled.Videocam else Icons.Filled.Person,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(52.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { isMuted = !isMuted },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(if (isMuted) Color.White else Color.White.copy(alpha = 0.16f))
+                    ) {
+                        Icon(
+                            imageVector = if (isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                            contentDescription = "كتم الصوت",
+                            tint = if (isMuted) MauveDark else Color.White
+                        )
+                    }
+
+                    if (isVideoCall) {
+                        IconButton(
+                            onClick = { isCameraOn = !isCameraOn },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(if (!isCameraOn) Color.White else Color.White.copy(alpha = 0.16f))
+                        ) {
+                            Icon(
+                                imageVector = if (isCameraOn) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
+                                contentDescription = "الكاميرا",
+                                tint = if (!isCameraOn) MauveDark else Color.White
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = { isSpeakerOn = !isSpeakerOn },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(if (isSpeakerOn) Color.White else Color.White.copy(alpha = 0.16f))
+                    ) {
+                        Icon(
+                            imageVector = if (isSpeakerOn) Icons.Filled.VolumeUp else Icons.Filled.Hearing,
+                            contentDescription = "مكبر الصوت",
+                            tint = if (isSpeakerOn) MauveDark else Color.White
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F)),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CallEnd,
+                    contentDescription = null,
+                    tint = Color.White
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("إنهاء المكالمة", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
