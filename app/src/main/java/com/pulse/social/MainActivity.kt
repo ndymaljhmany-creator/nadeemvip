@@ -57,6 +57,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.UserProfileChangeRequest
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -125,7 +129,6 @@ private data class AppNotification(
 private data class SavedAccount(
     val fullName: String,
     val email: String,
-    val password: String,
     val bio: String = "أهلاً بكم في حسابي على نديم ✨",
     val city: String = "دمشق",
     val avatarUri: String? = null,
@@ -135,11 +138,18 @@ private data class SavedAccount(
 private class AuthStorage(context: Context) {
     private val prefs = context.getSharedPreferences("nadeem_auth_prefs", Context.MODE_PRIVATE)
 
+    init {
+        val editor = prefs.edit()
+        prefs.all.keys
+            .filter { it.endsWith("_password") }
+            .forEach { editor.remove(it) }
+        editor.apply()
+    }
+
     fun saveAccount(account: SavedAccount) {
         val key = account.email.trim().lowercase()
         prefs.edit()
             .putString("acc_${key}_name", account.fullName)
-            .putString("acc_${key}_password", account.password)
             .putString("acc_${key}_bio", account.bio)
             .putString("acc_${key}_city", account.city)
             .putString("acc_${key}_avatar", account.avatarUri)
@@ -169,7 +179,6 @@ private class AuthStorage(context: Context) {
     fun findAccount(email: String): SavedAccount? {
         val cleanEmail = email.trim().lowercase()
         val name = prefs.getString("acc_${cleanEmail}_name", null) ?: return null
-        val password = prefs.getString("acc_${cleanEmail}_password", null) ?: return null
         val bio = prefs.getString("acc_${cleanEmail}_bio", "أهلاً بكم في حسابي على نديم ✨") ?: ""
         val city = prefs.getString("acc_${cleanEmail}_city", "دمشق") ?: "دمشق"
         val avatar = prefs.getString("acc_${cleanEmail}_avatar", null)
@@ -177,7 +186,6 @@ private class AuthStorage(context: Context) {
         return SavedAccount(
             fullName = name,
             email = cleanEmail,
-            password = password,
             bio = bio,
             city = city,
             avatarUri = avatar,
@@ -207,6 +215,174 @@ private class AuthStorage(context: Context) {
             .remove("session_name")
             .remove("session_email")
             .apply()
+    }
+}
+
+private class FirebaseAccountService {
+    private val auth = FirebaseAuth.getInstance()
+    private val firestore = FirebaseFirestore.getInstance()
+
+    fun isSignedInAs(email: String): Boolean =
+        auth.currentUser?.email.equals(email, ignoreCase = true)
+
+    fun signOut() {
+        auth.signOut()
+    }
+
+    fun register(
+        name: String,
+        email: String,
+        password: String,
+        onComplete: (String?) -> Unit
+    ) {
+        auth.createUserWithEmailAndPassword(email, password)
+            .addOnSuccessListener { result ->
+                val user = result.user
+                if (user == null) {
+                    onComplete("تعذر إنشاء الحساب. حاول مرة أخرى.")
+                    return@addOnSuccessListener
+                }
+
+                val profileUpdate = UserProfileChangeRequest.Builder()
+                    .setDisplayName(name)
+                    .build()
+                user.updateProfile(profileUpdate)
+                    .addOnSuccessListener {
+                        writeProfile(user.uid, name, "", onComplete)
+                    }
+                    .addOnFailureListener { error ->
+                        onComplete(error.localizedMessage ?: "تعذر حفظ اسم الحساب.")
+                    }
+            }
+            .addOnFailureListener { error ->
+                onComplete(error.localizedMessage ?: "تعذر إنشاء الحساب.")
+            }
+    }
+
+    fun signIn(
+        email: String,
+        password: String,
+        onComplete: (String?, String?) -> Unit
+    ) {
+        auth.signInWithEmailAndPassword(email, password)
+            .addOnSuccessListener { result ->
+                val user = result.user
+                if (user == null) {
+                    onComplete(null, "تعذر تسجيل الدخول. حاول مرة أخرى.")
+                    return@addOnSuccessListener
+                }
+
+                firestore.collection("users").document(user.uid).get()
+                    .addOnSuccessListener { document ->
+                        val name = document.getString("name")
+                            ?: user.displayName
+                            ?: email.substringBefore("@").replaceFirstChar { it.uppercase() }
+                        val city = document.getString("city").orEmpty()
+                        writeProfile(user.uid, name, city) { error ->
+                            onComplete(if (error == null) name else null, error)
+                        }
+                    }
+                    .addOnFailureListener { error ->
+                        onComplete(null, error.localizedMessage ?: "تعذر تحميل ملف الحساب.")
+                    }
+            }
+            .addOnFailureListener { error ->
+                onComplete(null, error.localizedMessage ?: "تعذر تسجيل الدخول.")
+            }
+    }
+
+    fun updateProfile(name: String, city: String, onComplete: (String?) -> Unit) {
+        val uid = auth.currentUser?.uid
+        if (uid == null) {
+            onComplete("يجب تسجيل الدخول لمزامنة الملف الشخصي.")
+            return
+        }
+        writeProfile(uid, name, city, onComplete)
+    }
+
+    fun searchUsers(
+        queryText: String,
+        onComplete: (List<FriendItem>) -> Unit,
+        onFailure: (Exception) -> Unit
+    ) {
+        val currentUid = auth.currentUser?.uid
+        if (currentUid == null) {
+            onFailure(IllegalStateException("يجب تسجيل الدخول للبحث عن الحسابات."))
+            return
+        }
+
+        val query = queryText.trim().lowercase(Locale.ROOT)
+        if (query.isBlank()) {
+            onComplete(emptyList())
+            return
+        }
+
+        val results = linkedMapOf<String, FriendItem>()
+        var completedQueries = 0
+        var failureReported = false
+        val onQueryComplete: () -> Unit = {
+            completedQueries++
+            if (completedQueries == 2 && !failureReported) {
+                onComplete(results.values.toList())
+            }
+        }
+        val onQueryFailure: (Exception) -> Unit = { error ->
+            if (!failureReported) {
+                failureReported = true
+                onFailure(error)
+            }
+        }
+
+        listOf("nameSearch", "citySearch").forEach { field ->
+            firestore.collection("users")
+                .orderBy(field)
+                .startAt(query)
+                .endAt("$query\uf8ff")
+                .limit(30)
+                .get()
+                .addOnSuccessListener { snapshot ->
+                    snapshot.documents.forEach { document ->
+                        if (document.id != currentUid) {
+                            val name = document.getString("name").orEmpty()
+                            if (name.isNotBlank()) {
+                                results[document.id] = FriendItem(
+                                    id = document.id.hashCode(),
+                                    name = name,
+                                    mutualFriends = 0,
+                                    city = document.getString("city").orEmpty(),
+                                    lastMessage = "",
+                                    isOnline = false,
+                                    isFriend = false
+                                )
+                            }
+                        }
+                    }
+                    onQueryComplete()
+                }
+                .addOnFailureListener(onQueryFailure)
+        }
+    }
+
+    private fun writeProfile(
+        uid: String,
+        name: String,
+        city: String,
+        onComplete: (String?) -> Unit
+    ) {
+        val normalizedName = name.trim().lowercase(Locale.ROOT)
+        val normalizedCity = city.trim().lowercase(Locale.ROOT)
+        val profile = mapOf(
+            "name" to name.trim(),
+            "nameSearch" to normalizedName,
+            "city" to city.trim(),
+            "citySearch" to normalizedCity
+        )
+        firestore.collection("users").document(uid)
+            .set(profile, SetOptions.merge())
+            .addOnSuccessListener { onComplete(null) }
+            .addOnFailureListener { error ->
+                onComplete(error.localizedMessage ?: "تعذر مزامنة ملف الحساب.")
+            }
     }
 }
 
@@ -367,13 +543,18 @@ class MainActivity : ComponentActivity() {
                     MaterialTheme(colorScheme = NadeemColorScheme) {
                         val context = LocalContext.current
                         val authStorage = remember { AuthStorage(context) }
+                        val accountService = remember { FirebaseAccountService() }
                         var loggedInUser by remember {
-                            mutableStateOf(authStorage.getCurrentSession())
+                            mutableStateOf(
+                                authStorage.getCurrentSession()
+                                    ?.takeIf { accountService.isSignedInAs(it.second) }
+                            )
                         }
 
                         if (loggedInUser == null) {
                             NadeemAuthScreen(
                                 authStorage = authStorage,
+                                accountService = accountService,
                                 onAuthSuccess = { name, email ->
                                     loggedInUser = name to email
                                 }
@@ -381,12 +562,14 @@ class MainActivity : ComponentActivity() {
                         } else {
                             NadeemMainScreen(
                                 authStorage = authStorage,
+                                accountService = accountService,
                                 currentUserName = loggedInUser!!.first,
                                 currentUserEmail = loggedInUser!!.second,
                                 onUserNameUpdated = { updatedName ->
                                     loggedInUser = updatedName to loggedInUser!!.second
                                 },
                                 onLogout = {
+                                    accountService.signOut()
                                     authStorage.clearSession()
                                     loggedInUser = null
                                 }
@@ -546,6 +729,7 @@ private fun MediaPreviewCard(
 @Composable
 private fun NadeemAuthScreen(
     authStorage: AuthStorage,
+    accountService: FirebaseAccountService,
     onAuthSuccess: (userName: String, email: String) -> Unit
 ) {
     var isRegisterMode by remember { mutableStateOf(false) }
@@ -554,6 +738,7 @@ private fun NadeemAuthScreen(
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isSubmitting by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -768,6 +953,7 @@ private fun NadeemAuthScreen(
 
                     Button(
                         onClick = {
+                            if (isSubmitting) return@Button
                             val cleanEmail = email.trim().lowercase()
                             val cleanPass = password.trim()
                             val cleanName = fullName.trim()
@@ -780,38 +966,42 @@ private fun NadeemAuthScreen(
                                 errorMessage = "يرجى إدخال بريد إلكتروني صحيح"
                                 return@Button
                             }
-                            if (cleanPass.length < 4) {
-                                errorMessage = "كلمة المرور يجب أن تكون 4 أحرف على الأقل"
+                            if (cleanPass.length < 6) {
+                                errorMessage = "كلمة المرور يجب أن تكون 6 أحرف على الأقل"
                                 return@Button
                             }
 
+                            isSubmitting = true
+                            errorMessage = null
                             if (isRegisterMode) {
-                                val existing = authStorage.findAccount(cleanEmail)
-                                if (existing != null) {
-                                    errorMessage = "هذا البريد مسجل مسبقاً، انتقل إلى تسجيل الدخول"
-                                    return@Button
+                                accountService.register(cleanName, cleanEmail, cleanPass) { error ->
+                                    isSubmitting = false
+                                    if (error != null) {
+                                        errorMessage = error
+                                    } else {
+                                        authStorage.saveAccount(
+                                            SavedAccount(fullName = cleanName, email = cleanEmail)
+                                        )
+                                        authStorage.setCurrentSession(cleanName, cleanEmail)
+                                        onAuthSuccess(cleanName, cleanEmail)
+                                    }
                                 }
-                                authStorage.saveAccount(
-                                    SavedAccount(
-                                        fullName = cleanName,
-                                        email = cleanEmail,
-                                        password = cleanPass
-                                    )
-                                )
-                                authStorage.setCurrentSession(cleanName, cleanEmail)
-                                onAuthSuccess(cleanName, cleanEmail)
                             } else {
-                                val saved = authStorage.findAccount(cleanEmail)
-                                if (saved != null && saved.password != cleanPass) {
-                                    errorMessage = "كلمة المرور غير صحيحة"
-                                    return@Button
+                                accountService.signIn(cleanEmail, cleanPass) { resolvedName, error ->
+                                    isSubmitting = false
+                                    if (error != null || resolvedName == null) {
+                                        errorMessage = error ?: "تعذر تسجيل الدخول."
+                                    } else {
+                                        authStorage.saveAccount(
+                                            SavedAccount(fullName = resolvedName, email = cleanEmail)
+                                        )
+                                        authStorage.setCurrentSession(resolvedName, cleanEmail)
+                                        onAuthSuccess(resolvedName, cleanEmail)
+                                    }
                                 }
-                                val resolvedName = saved?.fullName
-                                    ?: cleanEmail.substringBefore("@").replaceFirstChar { it.uppercase() }
-                                authStorage.setCurrentSession(resolvedName, cleanEmail)
-                                onAuthSuccess(resolvedName, cleanEmail)
                             }
                         },
+                        enabled = !isSubmitting,
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MauvePrimary,
@@ -823,7 +1013,11 @@ private fun NadeemAuthScreen(
                             .height(52.dp)
                     ) {
                         Text(
-                            text = if (isRegisterMode) "إنشاء الحساب الآن" else "دخول إلى nadeem",
+                            text = when {
+                                isSubmitting -> "جارٍ الاتصال..."
+                                isRegisterMode -> "إنشاء الحساب الآن"
+                                else -> "دخول إلى nadeem"
+                            },
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -838,6 +1032,7 @@ private fun NadeemAuthScreen(
 @Composable
 private fun NadeemMainScreen(
     authStorage: AuthStorage,
+    accountService: FirebaseAccountService,
     currentUserName: String,
     currentUserEmail: String,
     onUserNameUpdated: (String) -> Unit,
@@ -916,6 +1111,9 @@ private fun NadeemMainScreen(
                 avatarUri = uriStr,
                 coverUri = coverUriString
             )
+            accountService.updateProfile(currentUserName, cityText) { error ->
+                if (error != null) infoBannerMessage = "تعذرت مزامنة الملف: $error"
+            }
         }
     }
 
@@ -933,6 +1131,9 @@ private fun NadeemMainScreen(
                 avatarUri = avatarUriString,
                 coverUri = uriStr
             )
+            accountService.updateProfile(currentUserName, cityText) { error ->
+                if (error != null) infoBannerMessage = "تعذرت مزامنة الملف: $error"
+            }
         }
     }
 
@@ -1792,6 +1993,7 @@ private fun NadeemMainScreen(
             1 -> {
                 FacebookStyleFriendsTab(
                     people = people,
+                    accountService = accountService,
                     searchQuery = topFriendSearchQuery,
                     onSearchQueryChange = { topFriendSearchQuery = it },
                     innerPadding = innerPadding,
@@ -2202,6 +2404,9 @@ private fun NadeemMainScreen(
                                 avatarUri = avatarUriString,
                                 coverUri = coverUriString
                             )
+                            accountService.updateProfile(finalName, finalCity) { error ->
+                                if (error != null) infoBannerMessage = "تعذرت مزامنة الملف: $error"
+                            }
                             bioText = finalBio
                             cityText = finalCity
                             onUserNameUpdated(finalName)
@@ -3036,6 +3241,7 @@ private fun NadeemFullChatScreen(
 @Composable
 private fun FacebookStyleFriendsTab(
     people: MutableList<FriendItem>,
+    accountService: FirebaseAccountService,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     innerPadding: PaddingValues,
@@ -3043,8 +3249,39 @@ private fun FacebookStyleFriendsTab(
     onStartCall: (FriendItem, Boolean) -> Unit
 ) {
     var filterMode by remember { mutableIntStateOf(0) }
+    var isSearching by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    var searchRequestId by remember { mutableIntStateOf(0) }
 
     val q = searchQuery.trim()
+    LaunchedEffect(q) {
+        val requestId = ++searchRequestId
+        people.clear()
+        searchError = null
+        if (q.isBlank()) {
+            isSearching = false
+        } else {
+            isSearching = true
+            delay(300)
+            accountService.searchUsers(
+                queryText = q,
+                onComplete = { results ->
+                    if (requestId == searchRequestId) {
+                        people.clear()
+                        people.addAll(results)
+                        isSearching = false
+                    }
+                },
+                onFailure = { error ->
+                    if (requestId == searchRequestId) {
+                        searchError = error.localizedMessage ?: "تعذر البحث عن الحسابات."
+                        isSearching = false
+                    }
+                }
+            )
+        }
+    }
+
     val filteredPeople = people.filter { item ->
         q.isEmpty() ||
             item.name.contains(q, ignoreCase = true) ||
@@ -3125,7 +3362,7 @@ private fun FacebookStyleFriendsTab(
             }
         }
 
-        if (filteredPeople.isEmpty()) {
+        if (filteredPeople.isEmpty() || (filterMode == 1 && friendsList.isEmpty())) {
             item {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -3133,13 +3370,28 @@ private fun FacebookStyleFriendsTab(
                     shadowElevation = 1.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "لا يوجد أشخاص وهميون في القائمة حالياً، وستظهر الحسابات الحقيقية هنا عند إضافتها أو ربط قاعدة البيانات.",
-                        color = TextMuted,
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(20.dp)
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        if (isSearching) {
+                            CircularProgressIndicator(color = MauvePrimary)
+                        } else {
+                            Text(
+                                text = searchError
+                                    ?: if (q.isBlank()) {
+                                        "اكتب اسم الحساب أو المدينة للبحث عن مستخدمي نديم."
+                                    } else {
+                                        "لم نعثر على حساب مطابق. جرّب بداية الاسم أو المدينة."
+                                    },
+                                color = if (searchError == null) TextMuted else MaterialTheme.colorScheme.error,
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
                 }
             }
         }
