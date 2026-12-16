@@ -19,14 +19,26 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Set app label to Nadeem in AndroidManifest.xml
+        run: |
+          python3 -c '
+          import re
+          from pathlib import Path
+          manifest = Path("app/src/main/AndroidManifest.xml")
+          if manifest.exists():
+              content = manifest.read_text(encoding="utf-8")
+              content = re.sub(r'\''android:label="[^"]*"'\'', '\''android:label="نديم"'\'', content, count=1)
+              manifest.write_text(content, encoding="utf-8")
+          '
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug
+        run: ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: pulse-social-debug-apk
+          name: nadeem-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
