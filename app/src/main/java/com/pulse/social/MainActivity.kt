@@ -138,6 +138,17 @@ private data class SavedAccount(
     val coverUri: String? = null
 )
 
+private data class UserAppSettings(
+    val showOnlineStatus: Boolean = true,
+    val privateMessagesAllowed: Boolean = true,
+    val friendRequestsAllowed: Boolean = true,
+    val soundNotifications: Boolean = true,
+    val pushNotifications: Boolean = true,
+    val hdVideoCalls: Boolean = true,
+    val autoSaveMedia: Boolean = false,
+    val selectedLanguage: String = "العربية"
+)
+
 private class AuthStorage(context: Context) {
     private val prefs = context.getSharedPreferences("nadeem_auth_prefs", Context.MODE_PRIVATE)
 
@@ -251,7 +262,7 @@ private class FirebaseAccountService {
                     .build()
                 user.updateProfile(profileUpdate)
                     .addOnSuccessListener {
-                        writeProfile(user.uid, name, "", onComplete)
+                        writeProfile(user.uid, name, "", "أهلاً بكم في حسابي على نديم ✨", onComplete)
                     }
                     .addOnFailureListener { error ->
                         onComplete(error.localizedMessage ?: "تعذر حفظ اسم الحساب.")
@@ -265,7 +276,7 @@ private class FirebaseAccountService {
     fun signIn(
         email: String,
         password: String,
-        onComplete: (String?, String?) -> Unit
+        onComplete: (SavedAccount?, String?) -> Unit
     ) {
         auth.signInWithEmailAndPassword(email, password)
             .addOnSuccessListener { result ->
@@ -281,8 +292,19 @@ private class FirebaseAccountService {
                             ?: user.displayName
                             ?: email.substringBefore("@").replaceFirstChar { it.uppercase() }
                         val city = document.getString("city").orEmpty()
-                        writeProfile(user.uid, name, city) { error ->
-                            onComplete(if (error == null) name else null, error)
+                        val bio = document.getString("bio") ?: "أهلاً بكم في حسابي على نديم ✨"
+                        writeProfile(user.uid, name, city, bio) { error ->
+                            val account = if (error == null) {
+                                SavedAccount(
+                                    fullName = name,
+                                    email = email,
+                                    bio = bio,
+                                    city = city.ifBlank { "دمشق" }
+                                )
+                            } else {
+                                null
+                            }
+                            onComplete(account, error)
                         }
                     }
                     .addOnFailureListener { error ->
@@ -294,13 +316,74 @@ private class FirebaseAccountService {
             }
     }
 
-    fun updateProfile(name: String, city: String, onComplete: (String?) -> Unit) {
+    fun updateProfile(
+        name: String,
+        city: String,
+        bio: String,
+        onComplete: (String?) -> Unit
+    ) {
         val uid = auth.currentUser?.uid
         if (uid == null) {
             onComplete("يجب تسجيل الدخول لمزامنة الملف الشخصي.")
             return
         }
-        writeProfile(uid, name, city, onComplete)
+        writeProfile(uid, name, city, bio, onComplete)
+    }
+
+    fun listenSettings(
+        onSettings: (UserAppSettings) -> Unit,
+        onFailure: (String) -> Unit
+    ): ListenerRegistration? {
+        val uid = auth.currentUser?.uid
+        if (uid == null) {
+            onFailure("يجب تسجيل الدخول لتحميل الإعدادات.")
+            return null
+        }
+        return firestore.collection("users").document(uid)
+            .collection("settings").document("app")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    onFailure(error.localizedMessage ?: "تعذر تحميل الإعدادات.")
+                } else if (snapshot != null && snapshot.exists()) {
+                    onSettings(
+                        UserAppSettings(
+                            showOnlineStatus = snapshot.getBoolean("showOnlineStatus") ?: true,
+                            privateMessagesAllowed = snapshot.getBoolean("privateMessagesAllowed") ?: true,
+                            friendRequestsAllowed = snapshot.getBoolean("friendRequestsAllowed") ?: true,
+                            soundNotifications = snapshot.getBoolean("soundNotifications") ?: true,
+                            pushNotifications = snapshot.getBoolean("pushNotifications") ?: true,
+                            hdVideoCalls = snapshot.getBoolean("hdVideoCalls") ?: true,
+                            autoSaveMedia = snapshot.getBoolean("autoSaveMedia") ?: false,
+                            selectedLanguage = snapshot.getString("selectedLanguage") ?: "العربية"
+                        )
+                    )
+                }
+            }
+    }
+
+    fun saveSettings(settings: UserAppSettings, onComplete: (String?) -> Unit) {
+        val uid = auth.currentUser?.uid
+        if (uid == null) {
+            onComplete("يجب تسجيل الدخول لحفظ الإعدادات.")
+            return
+        }
+        val values = mapOf(
+            "showOnlineStatus" to settings.showOnlineStatus,
+            "privateMessagesAllowed" to settings.privateMessagesAllowed,
+            "friendRequestsAllowed" to settings.friendRequestsAllowed,
+            "soundNotifications" to settings.soundNotifications,
+            "pushNotifications" to settings.pushNotifications,
+            "hdVideoCalls" to settings.hdVideoCalls,
+            "autoSaveMedia" to settings.autoSaveMedia,
+            "selectedLanguage" to settings.selectedLanguage
+        )
+        firestore.collection("users").document(uid)
+            .collection("settings").document("app")
+            .set(values, SetOptions.merge())
+            .addOnSuccessListener { onComplete(null) }
+            .addOnFailureListener { error ->
+                onComplete(error.localizedMessage ?: "تعذر حفظ الإعدادات.")
+            }
     }
 
     fun searchUsers(
@@ -371,6 +454,7 @@ private class FirebaseAccountService {
         uid: String,
         name: String,
         city: String,
+        bio: String,
         onComplete: (String?) -> Unit
     ) {
         val normalizedName = name.trim().lowercase(Locale.ROOT)
@@ -379,7 +463,8 @@ private class FirebaseAccountService {
             "name" to name.trim(),
             "nameSearch" to normalizedName,
             "city" to city.trim(),
-            "citySearch" to normalizedCity
+            "citySearch" to normalizedCity,
+            "bio" to bio.trim()
         )
         firestore.collection("users").document(uid)
             .set(profile, SetOptions.merge())
@@ -777,6 +862,176 @@ private class FirebaseFeedService {
     }
 }
 
+private class FirebaseGroupService {
+    private val auth = FirebaseAuth.getInstance()
+    private val firestore = FirebaseFirestore.getInstance()
+    private var messageListener: ListenerRegistration? = null
+    private var activeGroupId: String? = null
+
+    fun listenGroups(
+        onGroups: (List<GroupItem>) -> Unit,
+        onFailure: (String) -> Unit
+    ): ListenerRegistration? {
+        val uid = auth.currentUser?.uid
+        if (uid == null) {
+            onFailure("يجب تسجيل الدخول لتحميل المجموعات.")
+            return null
+        }
+        return firestore.collection("groups")
+            .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+            .limit(100)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    onFailure(error.localizedMessage ?: "تعذر تحميل المجموعات.")
+                } else if (snapshot != null) {
+                    onGroups(snapshot.documents.mapNotNull { document ->
+                        val name = document.getString("name") ?: return@mapNotNull null
+                        val members = (document.get("members") as? Map<*, *>)
+                            ?.entries
+                            ?.mapNotNull { (memberId, isJoined) ->
+                                val memberUid = memberId as? String ?: return@mapNotNull null
+                                if (isJoined == true) memberUid else null
+                            }
+                            ?.toSet()
+                            .orEmpty()
+                        GroupItem(
+                            id = document.id.hashCode(),
+                            name = name,
+                            description = document.getString("description").orEmpty(),
+                            membersCount = (document.getLong("membersCount") ?: 0L).toInt(),
+                            isJoined = uid in members,
+                            accentColor = MauvePrimary,
+                            firebaseId = document.id,
+                            memberUids = members
+                        )
+                    })
+                }
+            }
+    }
+
+    fun createGroup(name: String, description: String, onComplete: (String?) -> Unit) {
+        val uid = auth.currentUser?.uid
+        if (uid == null) {
+            onComplete("يجب تسجيل الدخول لإنشاء مجموعة.")
+            return
+        }
+        firestore.collection("groups").add(
+            mapOf(
+                "name" to name.trim(),
+                "description" to description.trim(),
+                "createdBy" to uid,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "members" to mapOf(uid to true),
+                "membersCount" to 1L
+            )
+        ).addOnSuccessListener { onComplete(null) }
+            .addOnFailureListener { error ->
+                onComplete(error.localizedMessage ?: "تعذر إنشاء المجموعة.")
+            }
+    }
+
+    fun setJoined(groupId: String, joined: Boolean, onComplete: (String?) -> Unit) {
+        val uid = auth.currentUser?.uid
+        if (uid == null) {
+            onComplete("يجب تسجيل الدخول للانضمام إلى المجموعة.")
+            return
+        }
+        val groupRef = firestore.collection("groups").document(groupId)
+        firestore.runTransaction { transaction ->
+            val snapshot = transaction.get(groupRef)
+            val members = (snapshot.get("members") as? Map<*, *>)
+                ?.entries
+                ?.mapNotNull { (memberId, isJoined) ->
+                    val memberUid = memberId as? String ?: return@mapNotNull null
+                    val value = isJoined as? Boolean ?: return@mapNotNull null
+                    memberUid to value
+                }
+                ?.toMap()
+                ?.toMutableMap()
+                ?: mutableMapOf()
+            val wasJoined = members[uid] == true
+            if (wasJoined != joined) {
+                members[uid] = joined
+                val count = snapshot.getLong("membersCount") ?: 0L
+                transaction.update(
+                    groupRef,
+                    mapOf(
+                        "members" to members,
+                        "membersCount" to (count + if (joined) 1L else -1L).coerceAtLeast(0)
+                    )
+                )
+            }
+            true
+        }.addOnSuccessListener { onComplete(null) }
+            .addOnFailureListener { error ->
+                onComplete(error.localizedMessage ?: "تعذر تحديث عضوية المجموعة.")
+            }
+    }
+
+    fun listenMessages(
+        groupId: String,
+        onMessages: (List<ChatBubble>) -> Unit,
+        onFailure: (String) -> Unit
+    ) {
+        val uid = auth.currentUser?.uid
+        if (uid == null) {
+            onFailure("يجب تسجيل الدخول لفتح محادثة المجموعة.")
+            return
+        }
+        activeGroupId = groupId
+        messageListener?.remove()
+        messageListener = firestore.collection("groups").document(groupId)
+            .collection("messages")
+            .orderBy("sentAt")
+            .limitToLast(300)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    onFailure(error.localizedMessage ?: "تعذر تحميل رسائل المجموعة.")
+                } else if (snapshot != null && activeGroupId == groupId) {
+                    onMessages(snapshot.documents.mapNotNull { document ->
+                        val senderUid = document.getString("senderUid")
+                            ?: return@mapNotNull null
+                        ChatBubble(
+                            senderName = document.getString("senderName") ?: "مستخدم",
+                            text = document.getString("text").orEmpty(),
+                            timeText = "الآن",
+                            isMe = senderUid == uid,
+                            messageId = document.id
+                        )
+                    })
+                }
+            }
+    }
+
+    fun sendText(groupId: String, text: String, onComplete: (String?) -> Unit) {
+        val sender = auth.currentUser
+        if (sender == null) {
+            onComplete("يجب تسجيل الدخول لإرسال رسالة.")
+            return
+        }
+        firestore.collection("groups").document(groupId)
+            .collection("messages")
+            .add(
+                mapOf(
+                    "senderUid" to sender.uid,
+                    "senderName" to (sender.displayName ?: "مستخدم"),
+                    "text" to text.trim(),
+                    "sentAt" to FieldValue.serverTimestamp()
+                )
+            )
+            .addOnSuccessListener { onComplete(null) }
+            .addOnFailureListener { error ->
+                onComplete(error.localizedMessage ?: "تعذر إرسال الرسالة.")
+            }
+    }
+
+    fun stopListening() {
+        activeGroupId = null
+        messageListener?.remove()
+        messageListener = null
+    }
+}
+
 private data class StoryItem(
     val id: Int,
     val author: String,
@@ -830,7 +1085,9 @@ private data class GroupItem(
     val description: String,
     val membersCount: Int,
     val isJoined: Boolean,
-    val accentColor: Color
+    val accentColor: Color,
+    val firebaseId: String? = null,
+    val memberUids: Set<String> = emptySet()
 )
 
 private data class ChatBubble(
@@ -1384,16 +1641,14 @@ private fun NadeemAuthScreen(
                                     }
                                 }
                             } else {
-                                accountService.signIn(cleanEmail, cleanPass) { resolvedName, error ->
+                                accountService.signIn(cleanEmail, cleanPass) { account, error ->
                                     isSubmitting = false
-                                    if (error != null || resolvedName == null) {
+                                    if (error != null || account == null) {
                                         errorMessage = error ?: "تعذر تسجيل الدخول."
                                     } else {
-                                        authStorage.saveAccount(
-                                            SavedAccount(fullName = resolvedName, email = cleanEmail)
-                                        )
-                                        authStorage.setCurrentSession(resolvedName, cleanEmail)
-                                        onAuthSuccess(resolvedName, cleanEmail)
+                                        authStorage.saveAccount(account)
+                                        authStorage.setCurrentSession(account.fullName, cleanEmail)
+                                        onAuthSuccess(account.fullName, cleanEmail)
                                     }
                                 }
                             }
@@ -1456,6 +1711,7 @@ private fun NadeemMainScreen(
     val context = LocalContext.current
     val chatService = remember { FirebaseChatService() }
     val feedService = remember { FirebaseFeedService() }
+    val groupService = remember { FirebaseGroupService() }
 
     val savedAccount = remember(currentUserEmail, currentUserName) {
         authStorage.findAccount(currentUserEmail)
@@ -1511,7 +1767,7 @@ private fun NadeemMainScreen(
                 avatarUri = uriStr,
                 coverUri = coverUriString
             )
-            accountService.updateProfile(currentUserName, cityText) { error ->
+            accountService.updateProfile(currentUserName, cityText, bioText) { error ->
                 if (error != null) infoBannerMessage = "تعذرت مزامنة الملف: $error"
             }
         }
@@ -1531,21 +1787,35 @@ private fun NadeemMainScreen(
                 avatarUri = avatarUriString,
                 coverUri = uriStr
             )
-            accountService.updateProfile(currentUserName, cityText) { error ->
+            accountService.updateProfile(currentUserName, cityText, bioText) { error ->
                 if (error != null) infoBannerMessage = "تعذرت مزامنة الملف: $error"
             }
         }
     }
 
-    var showOnlineStatus by remember { mutableStateOf(true) }
-    var privateMessagesAllowed by remember { mutableStateOf(true) }
-    var friendRequestsAllowed by remember { mutableStateOf(true) }
-    var soundNotifications by remember { mutableStateOf(true) }
-    var pushNotifications by remember { mutableStateOf(true) }
-    var hdVideoCalls by remember { mutableStateOf(true) }
-    var autoSaveMedia by remember { mutableStateOf(false) }
-    var selectedLanguage by remember { mutableStateOf("العربية") }
+    var appSettings by remember { mutableStateOf(UserAppSettings()) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
+
+    DisposableEffect(currentUserEmail) {
+        val settingsListener = accountService.listenSettings(
+            onSettings = { settings -> appSettings = settings },
+            onFailure = { error -> infoBannerMessage = error }
+        )
+        onDispose { settingsListener?.remove() }
+    }
+
+    fun saveSettings(settings: UserAppSettings) {
+        accountService.saveSettings(settings) { error ->
+            if (error != null) infoBannerMessage = error
+        }
+    }
+
+    fun updateSettings(transform: UserAppSettings.() -> UserAppSettings): UserAppSettings {
+        val updated = appSettings.transform()
+        appSettings = updated
+        saveSettings(updated)
+        return updated
+    }
 
     val avatarBitmap by remember(avatarUriString) {
         mutableStateOf(loadImageBitmapFromUri(context, avatarUriString))
@@ -1579,6 +1849,20 @@ private fun NadeemMainScreen(
     }
 
     var savedPostIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    DisposableEffect(groupService) {
+        val groupsListener = groupService.listenGroups(
+            onGroups = { remoteGroups ->
+                groups.clear()
+                groups.addAll(remoteGroups)
+            },
+            onFailure = { error -> infoBannerMessage = error }
+        )
+        onDispose {
+            groupsListener?.remove()
+            groupService.stopListening()
+        }
+    }
 
     DisposableEffect(feedService) {
         val postsListener = feedService.listenPosts(
@@ -2437,9 +2721,11 @@ private fun NadeemMainScreen(
             2 -> {
                 FacebookStyleGroupsTab(
                     groups = groups,
+                    groupService = groupService,
                     innerPadding = innerPadding,
                     onCreateGroupClick = { showCreateGroupDialog = true },
-                    onOpenGroupChat = { group -> activeGroupChat = group }
+                    onOpenGroupChat = { group -> activeGroupChat = group },
+                    onError = { message -> infoBannerMessage = message }
                 )
             }
 
@@ -2543,24 +2829,30 @@ private fun NadeemMainScreen(
                             icon = Icons.Outlined.Visibility,
                             title = "إظهار حالة الاتصال",
                             subtitle = "السماح للأصدقاء برؤية متى تكون متصلاً",
-                            checked = showOnlineStatus,
-                            onCheckedChange = { showOnlineStatus = it }
+                            checked = appSettings.showOnlineStatus,
+                            onCheckedChange = { enabled ->
+                                updateSettings { copy(showOnlineStatus = enabled) }
+                            }
                         )
                         HorizontalDivider(color = MauveSoftBg, modifier = Modifier.padding(vertical = 4.dp))
                         SettingsSwitchRow(
                             icon = Icons.Outlined.Chat,
                             title = "استقبال الرسائل الخاصة",
                             subtitle = "السماح للأعضاء بإرسال رسائل خاصة لك",
-                            checked = privateMessagesAllowed,
-                            onCheckedChange = { privateMessagesAllowed = it }
+                            checked = appSettings.privateMessagesAllowed,
+                            onCheckedChange = { enabled ->
+                                updateSettings { copy(privateMessagesAllowed = enabled) }
+                            }
                         )
                         HorizontalDivider(color = MauveSoftBg, modifier = Modifier.padding(vertical = 4.dp))
                         SettingsSwitchRow(
                             icon = Icons.Outlined.PersonAdd,
                             title = "طلبات الصداقة",
                             subtitle = "السماح للآخرين بإرسال طلبات إضافة صديق",
-                            checked = friendRequestsAllowed,
-                            onCheckedChange = { friendRequestsAllowed = it }
+                            checked = appSettings.friendRequestsAllowed,
+                            onCheckedChange = { enabled ->
+                                updateSettings { copy(friendRequestsAllowed = enabled) }
+                            }
                         )
                     }
 
@@ -2569,16 +2861,20 @@ private fun NadeemMainScreen(
                             icon = Icons.Outlined.NotificationsActive,
                             title = "الإشعارات الفورية",
                             subtitle = "تنبيهات المنشورات والتعليقات والرسائل",
-                            checked = pushNotifications,
-                            onCheckedChange = { pushNotifications = it }
+                            checked = appSettings.pushNotifications,
+                            onCheckedChange = { enabled ->
+                                updateSettings { copy(pushNotifications = enabled) }
+                            }
                         )
                         HorizontalDivider(color = MauveSoftBg, modifier = Modifier.padding(vertical = 4.dp))
                         SettingsSwitchRow(
                             icon = Icons.Outlined.VolumeUp,
                             title = "أصوات الإشعارات",
                             subtitle = "تشغيل نغمة عند وصول رسالة أو مكالمة",
-                            checked = soundNotifications,
-                            onCheckedChange = { soundNotifications = it }
+                            checked = appSettings.soundNotifications,
+                            onCheckedChange = { enabled ->
+                                updateSettings { copy(soundNotifications = enabled) }
+                            }
                         )
                     }
 
@@ -2587,25 +2883,31 @@ private fun NadeemMainScreen(
                             icon = Icons.Outlined.HighQuality,
                             title = "جودة عالية لمكالمات الفيديو",
                             subtitle = "تحسين جودة الصوت والصورة أثناء الاتصال",
-                            checked = hdVideoCalls,
-                            onCheckedChange = { hdVideoCalls = it }
+                            checked = appSettings.hdVideoCalls,
+                            onCheckedChange = { enabled ->
+                                updateSettings { copy(hdVideoCalls = enabled) }
+                            }
                         )
                         HorizontalDivider(color = MauveSoftBg, modifier = Modifier.padding(vertical = 4.dp))
                         SettingsSwitchRow(
                             icon = Icons.Outlined.SaveAlt,
                             title = "حفظ الوسائط تلقائياً",
                             subtitle = "حفظ الصور والملفات المشتركة على الجهاز",
-                            checked = autoSaveMedia,
-                            onCheckedChange = { autoSaveMedia = it }
+                            checked = appSettings.autoSaveMedia,
+                            onCheckedChange = { enabled ->
+                                updateSettings { copy(autoSaveMedia = enabled) }
+                            }
                         )
                         HorizontalDivider(color = MauveSoftBg, modifier = Modifier.padding(vertical = 4.dp))
                         SettingsActionRow(
                             icon = Icons.Outlined.Language,
                             title = "لغة التطبيق",
-                            valueText = selectedLanguage,
+                            valueText = appSettings.selectedLanguage,
                             onClick = {
-                                selectedLanguage = if (selectedLanguage == "العربية") "English" else "العربية"
-                                infoBannerMessage = "تم اختيار اللغة: $selectedLanguage"
+                                val updated = updateSettings {
+                                    copy(selectedLanguage = if (selectedLanguage == "العربية") "English" else "العربية")
+                                }
+                                infoBannerMessage = "تم اختيار اللغة: ${updated.selectedLanguage}"
                             }
                         )
                     }
@@ -2731,19 +3033,16 @@ private fun NadeemMainScreen(
                         onClick = {
                             val cleanName = groupName.trim()
                             if (cleanName.isNotEmpty()) {
-                                nextId++
-                                groups.add(
-                                    0,
-                                    GroupItem(
-                                        id = nextId,
-                                        name = cleanName,
-                                        description = groupDesc.trim().ifEmpty { "مجموعة جديدة على نديم" },
-                                        membersCount = 1,
-                                        isJoined = true,
-                                        accentColor = MauvePrimary
-                                    )
-                                )
-                                showCreateGroupDialog = false
+                                groupService.createGroup(
+                                    name = cleanName,
+                                    description = groupDesc.trim().ifEmpty { "مجموعة جديدة على نديم" }
+                                ) { error ->
+                                    if (error != null) {
+                                        infoBannerMessage = error
+                                    } else {
+                                        showCreateGroupDialog = false
+                                    }
+                                }
                             }
                         },
                         shape = RoundedCornerShape(12.dp),
@@ -2763,7 +3062,7 @@ private fun NadeemMainScreen(
         activeGroupChat?.let { group ->
             NadeemFullGroupChatScreen(
                 group = group,
-                currentUserName = currentUserName,
+                groupService = groupService,
                 onBack = { activeGroupChat = null },
                 onPreviewAttachment = { att ->
                     if (att.kind == MediaKind.IMAGE) {
@@ -2834,7 +3133,7 @@ private fun NadeemMainScreen(
                                 avatarUri = avatarUriString,
                                 coverUri = coverUriString
                             )
-                            accountService.updateProfile(finalName, finalCity) { error ->
+                            accountService.updateProfile(finalName, finalCity, finalBio) { error ->
                                 if (error != null) infoBannerMessage = "تعذرت مزامنة الملف: $error"
                             }
                             bioText = finalBio
@@ -2988,7 +3287,7 @@ private fun NadeemMainScreen(
 @Composable
 private fun NadeemFullGroupChatScreen(
     group: GroupItem,
-    currentUserName: String,
+    groupService: FirebaseGroupService,
     onBack: () -> Unit,
     onPreviewAttachment: (MediaAttachment) -> Unit
 ) {
@@ -2996,6 +3295,24 @@ private fun NadeemFullGroupChatScreen(
     var draftAttachment by remember(group.id) { mutableStateOf(MediaAttachment()) }
     var bubbles by remember(group.id) {
         mutableStateOf(emptyList<ChatBubble>())
+    }
+    var groupError by remember(group.id) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(group.firebaseId) {
+        val groupId = group.firebaseId
+        if (groupId == null) {
+            groupError = "تعذر فتح المجموعة: لم يتم العثور عليها في Firestore."
+        } else {
+            groupService.listenMessages(
+                groupId = groupId,
+                onMessages = { bubbles = it },
+                onFailure = { groupError = it }
+            )
+        }
+    }
+
+    DisposableEffect(group.firebaseId) {
+        onDispose { groupService.stopListening() }
     }
 
     val listState = rememberLazyListState()
@@ -3149,19 +3466,20 @@ private fun NadeemFullGroupChatScreen(
                             .clickable {
                                 val clean = msgText.trim()
                                 if (clean.isNotEmpty() || draftAttachment.kind != MediaKind.NONE) {
-                                    val finalText = clean.ifEmpty {
-                                        if (draftAttachment.kind == MediaKind.VIDEO) "أرسل مقطع فيديو"
-                                        else "أرسل صورة"
+                                    val groupId = group.firebaseId
+                                    if (draftAttachment.kind != MediaKind.NONE) {
+                                        groupError = "إرسال الصور والفيديوهات يحتاج تفعيل Firebase Storage أولاً."
+                                    } else if (groupId == null) {
+                                        groupError = "تعذر إرسال الرسالة: المجموعة غير متاحة."
+                                    } else {
+                                        groupService.sendText(groupId, clean) { error ->
+                                            if (error != null) {
+                                                groupError = error
+                                            } else {
+                                                msgText = ""
+                                            }
+                                        }
                                     }
-                                    bubbles = bubbles + ChatBubble(
-                                        senderName = currentUserName,
-                                        text = finalText,
-                                        timeText = "الآن",
-                                        isMe = true,
-                                        attachment = draftAttachment
-                                    )
-                                    msgText = ""
-                                    draftAttachment = MediaAttachment()
                                 }
                             }
                     ) {
@@ -3208,6 +3526,19 @@ private fun NadeemFullGroupChatScreen(
                         Icon(Icons.Outlined.Image, contentDescription = "إرسال صورة", tint = MauvePrimary)
                     }
                 }
+            }
+
+            groupError?.let { message ->
+                AlertDialog(
+                    onDismissRequest = { groupError = null },
+                    title = { Text("تنبيه المجموعة", color = MauveDark, fontWeight = FontWeight.Bold) },
+                    text = { Text(message, color = TextDark) },
+                    confirmButton = {
+                        TextButton(onClick = { groupError = null }) {
+                            Text("حسناً", color = MauvePrimary)
+                        }
+                    }
+                )
             }
         }
     }
@@ -4069,9 +4400,11 @@ private fun FacebookStyleFriendsTab(
 @Composable
 private fun FacebookStyleGroupsTab(
     groups: MutableList<GroupItem>,
+    groupService: FirebaseGroupService,
     innerPadding: PaddingValues,
     onCreateGroupClick: () -> Unit,
-    onOpenGroupChat: (GroupItem) -> Unit
+    onOpenGroupChat: (GroupItem) -> Unit,
+    onError: (String) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier
@@ -4125,14 +4458,13 @@ private fun FacebookStyleGroupsTab(
         }
 
         items(groups, key = { it.id }) { group ->
-            val idx = groups.indexOfFirst { it.id == group.id }
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = CardSurface,
                 shadowElevation = 2.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onOpenGroupChat(group) }
+                    .clickable(enabled = group.isJoined) { onOpenGroupChat(group) }
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -4167,15 +4499,16 @@ private fun FacebookStyleGroupsTab(
                         }
                         Button(
                             onClick = {
-                                if (idx != -1) {
-                                    val cur = groups[idx]
-                                    val nextJoined = !cur.isJoined
-                                    groups[idx] = cur.copy(
-                                        isJoined = nextJoined,
-                                        membersCount = if (nextJoined) cur.membersCount + 1 else (cur.membersCount - 1).coerceAtLeast(1)
-                                    )
+                                val groupId = group.firebaseId
+                                if (groupId == null) {
+                                    onError("لا يمكن تحديث عضوية هذه المجموعة.")
+                                } else {
+                                    groupService.setJoined(groupId, !group.isJoined) { error ->
+                                        if (error != null) onError(error)
+                                    }
                                 }
                             },
+                            enabled = group.firebaseId != null,
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (group.isJoined) MauveLight else MauvePrimary,
