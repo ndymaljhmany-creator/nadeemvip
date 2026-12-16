@@ -562,7 +562,7 @@ fun NadeemMainApp(
             )
         )
     }
-    var usersByEmail by remember { mutableStateOf>(emptyMap()) }
+    var usersByEmail by remember { mutableStateOf(emptyMap<String, NadeemUserProfile>()) }
     var incomingRequests by remember { mutableStateOf<List<NadeemFriendRequest>>(emptyList()) }
 
     val recordVisitedLink: (String) -> Unit = { rawUrl ->
@@ -1973,8 +1973,8 @@ fun MessengerWideTab(
     var isSending by remember { mutableStateOf(false) }
 
     var threadMessages by remember { mutableStateOf<List<NadeemMessage>>(emptyList()) }
-    var lastPreviewByPartner by remember { mutableStateOf>(emptyMap()) }
-    var unreadCountByPartner by remember { mutableStateOf>(emptyMap()) }
+    var lastPreviewByPartner by remember { mutableStateOf(emptyMap<String, String>()) }
+    var unreadCountByPartner by remember { mutableStateOf(emptyMap<String, Int>()) }
 
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
