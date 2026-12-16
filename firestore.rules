@@ -25,6 +25,73 @@ service cloud.firestore {
         && request.resource.data.name.size() <= 100
         && request.resource.data.city.size() <= 100;
       allow delete: if false;
+
+      match /savedPosts/{postId} {
+        allow read: if request.auth != null && request.auth.uid == userId;
+        allow create: if request.auth != null
+          && request.auth.uid == userId
+          && request.resource.data.keys().hasOnly(['savedAt']);
+        allow delete: if request.auth != null && request.auth.uid == userId;
+        allow update: if false;
+      }
+    }
+
+    match /posts/{postId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'authorUid',
+          'author',
+          'content',
+          'createdAt',
+          'sharedFrom',
+          'comments',
+          'reactions',
+          'reactionsCount',
+          'sharesCount'
+        ])
+        && request.resource.data.keys().hasAll([
+          'authorUid',
+          'author',
+          'content',
+          'createdAt',
+          'comments',
+          'reactions',
+          'reactionsCount',
+          'sharesCount'
+        ])
+        && request.resource.data.content is string
+        && request.resource.data.content.size() <= 5000
+        && request.resource.data.comments is list
+        && request.resource.data.reactions is map
+        && request.resource.data.reactionsCount == 0
+        && request.resource.data.sharesCount == 0;
+      allow update: if request.auth != null
+        && request.resource.data.authorUid == resource.data.authorUid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'comments',
+          'reactions',
+          'reactionsCount',
+          'sharesCount'
+        ])
+        && request.resource.data.comments is list
+        && request.resource.data.comments.size() <= resource.data.comments.size() + 1
+        && request.resource.data.comments.hasAll(resource.data.comments)
+        && request.resource.data.reactions is map
+        && request.resource.data.reactions.diff(resource.data.reactions)
+          .affectedKeys().hasOnly([request.auth.uid])
+        && request.resource.data.reactionsCount is int
+        && request.resource.data.reactionsCount >= 0
+        && request.resource.data.reactionsCount
+          == resource.data.reactionsCount
+            + request.resource.data.reactions.diff(resource.data.reactions).addedKeys().size()
+            - request.resource.data.reactions.diff(resource.data.reactions).removedKeys().size()
+        && request.resource.data.sharesCount is int
+        && request.resource.data.sharesCount >= resource.data.sharesCount
+        && request.resource.data.sharesCount <= resource.data.sharesCount + 1;
+      allow delete: if request.auth != null
+        && resource.data.authorUid == request.auth.uid;
     }
 
     match /chats/{chatId} {

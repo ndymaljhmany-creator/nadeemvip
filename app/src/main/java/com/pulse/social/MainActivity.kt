@@ -65,6 +65,7 @@ import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.delay
 import java.util.Locale
+import java.util.UUID
 
 private val MauvePrimary = Color(0xFF6A3EA1)
 private val MauveDark = Color(0xFF4A2574)
@@ -528,6 +529,254 @@ private class FirebaseChatService {
         listOf(firstUid, secondUid).sorted().joinToString("_")
 }
 
+private class FirebaseFeedService {
+    private val auth = FirebaseAuth.getInstance()
+    private val firestore = FirebaseFirestore.getInstance()
+
+    fun listenPosts(
+        onPosts: (List<PostItem>) -> Unit,
+        onFailure: (String) -> Unit
+    ): ListenerRegistration? {
+        val currentUid = auth.currentUser?.uid
+        if (currentUid == null) {
+            onFailure("يجب تسجيل الدخول لتحميل المنشورات.")
+            return null
+        }
+
+        return firestore.collection("posts")
+            .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+            .limit(100)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    onFailure(error.localizedMessage ?: "تعذر تحميل المنشورات.")
+                } else if (snapshot != null) {
+                    val posts = snapshot.documents.mapNotNull { document ->
+                        val authorUid = document.getString("authorUid") ?: return@mapNotNull null
+                        val reactions = document.get("reactions") as? Map<*, *>
+                        val myReaction = ReactionKind.values().firstOrNull {
+                            it.name == reactions?.get(currentUid)
+                        } ?: ReactionKind.NONE
+                        val comments = (document.get("comments") as? List<*>)?.mapNotNull { item ->
+                            val comment = item as? Map<*, *> ?: return@mapNotNull null
+                            val author = comment["author"] as? String ?: return@mapNotNull null
+                            val text = comment["text"] as? String ?: return@mapNotNull null
+                            PostComment(
+                                author = author,
+                                text = text,
+                                id = comment["id"] as? String,
+                                authorUid = comment["authorUid"] as? String
+                            )
+                        }.orEmpty()
+
+                        PostItem(
+                            id = document.id.hashCode(),
+                            author = document.getString("author").orEmpty(),
+                            timeAgo = "حديثاً",
+                            content = document.getString("content").orEmpty(),
+                            sharedFrom = document.getString("sharedFrom"),
+                            reactionsCount = (document.getLong("reactionsCount") ?: 0L).toInt(),
+                            myReaction = myReaction,
+                            comments = comments,
+                            sharesCount = (document.getLong("sharesCount") ?: 0L).toInt(),
+                            firebaseId = document.id,
+                            authorUid = authorUid
+                        )
+                    }
+                    onPosts(posts)
+                }
+            }
+    }
+
+    fun publishPost(
+        authorName: String,
+        content: String,
+        onComplete: (String?) -> Unit
+    ) {
+        val user = auth.currentUser
+        if (user == null) {
+            onComplete("يجب تسجيل الدخول لنشر منشور.")
+            return
+        }
+        val post = mapOf(
+            "authorUid" to user.uid,
+            "author" to authorName,
+            "content" to content.trim(),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "sharedFrom" to null,
+            "comments" to emptyList<Map<String, String>>(),
+            "reactions" to emptyMap<String, String>(),
+            "reactionsCount" to 0L,
+            "sharesCount" to 0L
+        )
+        firestore.collection("posts")
+            .add(post)
+            .addOnSuccessListener { onComplete(null) }
+            .addOnFailureListener { error ->
+                onComplete(error.localizedMessage ?: "تعذر نشر المنشور.")
+            }
+    }
+
+    fun addComment(
+        postId: String,
+        authorName: String,
+        text: String,
+        onComplete: (String?) -> Unit
+    ) {
+        val user = auth.currentUser
+        if (user == null) {
+            onComplete("يجب تسجيل الدخول لإضافة تعليق.")
+            return
+        }
+        val comment = mapOf(
+            "id" to UUID.randomUUID().toString(),
+            "authorUid" to user.uid,
+            "author" to authorName,
+            "text" to text.trim()
+        )
+        firestore.collection("posts").document(postId)
+            .update("comments", FieldValue.arrayUnion(comment))
+            .addOnSuccessListener { onComplete(null) }
+            .addOnFailureListener { error ->
+                onComplete(error.localizedMessage ?: "تعذر إضافة التعليق.")
+            }
+    }
+
+    fun setReaction(
+        postId: String,
+        reaction: ReactionKind,
+        onComplete: (String?) -> Unit
+    ) {
+        val uid = auth.currentUser?.uid
+        if (uid == null) {
+            onComplete("يجب تسجيل الدخول للتفاعل مع المنشور.")
+            return
+        }
+        val postRef = firestore.collection("posts").document(postId)
+        firestore.runTransaction { transaction ->
+            val snapshot = transaction.get(postRef)
+            val reactions = (snapshot.get("reactions") as? Map<*, *>)
+                ?.entries
+                ?.mapNotNull { (key, value) ->
+                    val userId = key as? String ?: return@mapNotNull null
+                    val kind = value as? String ?: return@mapNotNull null
+                    userId to kind
+                }
+                ?.toMap()
+                ?.toMutableMap()
+                ?: mutableMapOf()
+            val previous = reactions[uid]
+            val count = snapshot.getLong("reactionsCount") ?: 0L
+            when {
+                reaction == ReactionKind.NONE && previous != null -> {
+                    reactions.remove(uid)
+                    transaction.update(
+                        postRef,
+                        mapOf(
+                            "reactions" to reactions,
+                            "reactionsCount" to (count - 1).coerceAtLeast(0)
+                        )
+                    )
+                }
+                reaction != ReactionKind.NONE && previous != reaction.name -> {
+                    reactions[uid] = reaction.name
+                    val countDelta = if (previous == null) 1L else 0L
+                    transaction.update(
+                        postRef,
+                        mapOf(
+                            "reactions" to reactions,
+                            "reactionsCount" to (count + countDelta)
+                        )
+                    )
+                }
+            }
+            true
+        }.addOnSuccessListener { onComplete(null) }
+            .addOnFailureListener { error ->
+                onComplete(error.localizedMessage ?: "تعذر حفظ التفاعل.")
+            }
+    }
+
+    fun setSaved(
+        postId: String,
+        isSaved: Boolean,
+        onComplete: (String?) -> Unit
+    ) {
+        val uid = auth.currentUser?.uid
+        if (uid == null) {
+            onComplete("يجب تسجيل الدخول لحفظ المنشور.")
+            return
+        }
+        val savedRef = firestore.collection("users").document(uid)
+            .collection("savedPosts").document(postId)
+        val task = if (isSaved) {
+            savedRef.set(mapOf("savedAt" to FieldValue.serverTimestamp()))
+        } else {
+            savedRef.delete()
+        }
+        task.addOnSuccessListener { onComplete(null) }
+            .addOnFailureListener { error ->
+                onComplete(error.localizedMessage ?: "تعذر حفظ إعداد المنشور.")
+            }
+    }
+
+    fun sharePost(
+        post: PostItem,
+        authorName: String,
+        onComplete: (String?) -> Unit
+    ) {
+        val uid = auth.currentUser?.uid
+        val originalId = post.firebaseId
+        if (uid == null || originalId == null) {
+            onComplete("تعذر مشاركة هذا المنشور.")
+            return
+        }
+
+        val batch = firestore.batch()
+        val originalRef = firestore.collection("posts").document(originalId)
+        val sharedRef = firestore.collection("posts").document()
+        batch.update(originalRef, "sharesCount", FieldValue.increment(1))
+        batch.set(
+            sharedRef,
+            mapOf(
+                "authorUid" to uid,
+                "author" to authorName,
+                "content" to post.content,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "sharedFrom" to post.author,
+                "comments" to emptyList<Map<String, String>>(),
+                "reactions" to emptyMap<String, String>(),
+                "reactionsCount" to 0L,
+                "sharesCount" to 0L
+            )
+        )
+        batch.commit()
+            .addOnSuccessListener { onComplete(null) }
+            .addOnFailureListener { error ->
+                onComplete(error.localizedMessage ?: "تعذرت مشاركة المنشور.")
+            }
+    }
+
+    fun listenSavedPosts(
+        onSavedIds: (Set<String>) -> Unit,
+        onFailure: (String) -> Unit
+    ): ListenerRegistration? {
+        val uid = auth.currentUser?.uid
+        if (uid == null) {
+            onFailure("يجب تسجيل الدخول لتحميل المنشورات المحفوظة.")
+            return null
+        }
+        return firestore.collection("users").document(uid)
+            .collection("savedPosts")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    onFailure(error.localizedMessage ?: "تعذر تحميل المنشورات المحفوظة.")
+                } else if (snapshot != null) {
+                    onSavedIds(snapshot.documents.mapTo(mutableSetOf()) { it.id })
+                }
+            }
+    }
+}
+
 private data class StoryItem(
     val id: Int,
     val author: String,
@@ -539,7 +788,9 @@ private data class StoryItem(
 
 private data class PostComment(
     val author: String,
-    val text: String
+    val text: String,
+    val id: String? = null,
+    val authorUid: String? = null
 )
 
 private data class PostItem(
@@ -553,7 +804,9 @@ private data class PostItem(
     val myReaction: ReactionKind = ReactionKind.NONE,
     val comments: List<PostComment> = emptyList(),
     val sharesCount: Int = 0,
-    val isSaved: Boolean = false
+    val isSaved: Boolean = false,
+    val firebaseId: String? = null,
+    val authorUid: String? = null
 )
 
 private data class FriendItem(
@@ -1187,6 +1440,7 @@ private fun NadeemMainScreen(
     var topFriendSearchQuery by remember { mutableStateOf("") }
     var showOnlySavedPosts by remember { mutableStateOf(false) }
     var newPostText by remember { mutableStateOf("") }
+    var isPublishingPost by remember { mutableStateOf(false) }
     var draftPostAttachment by remember { mutableStateOf(MediaAttachment()) }
     var nextId by remember { mutableIntStateOf(400) }
     var activeCall by remember { mutableStateOf<ActiveCallState?>(null) }
@@ -1201,6 +1455,7 @@ private fun NadeemMainScreen(
 
     val context = LocalContext.current
     val chatService = remember { FirebaseChatService() }
+    val feedService = remember { FirebaseFeedService() }
 
     val savedAccount = remember(currentUserEmail, currentUserName) {
         authStorage.findAccount(currentUserEmail)
@@ -1321,6 +1576,39 @@ private fun NadeemMainScreen(
 
     val notifications = remember {
         mutableStateListOf<AppNotification>()
+    }
+
+    var savedPostIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    DisposableEffect(feedService) {
+        val postsListener = feedService.listenPosts(
+            onPosts = { remotePosts ->
+                posts.clear()
+                posts.addAll(
+                    remotePosts.map { post ->
+                        post.copy(isSaved = post.firebaseId?.let { it in savedPostIds } == true)
+                    }
+                )
+            },
+            onFailure = { error -> infoBannerMessage = error }
+        )
+        val savedPostsListener = feedService.listenSavedPosts(
+            onSavedIds = { ids ->
+                savedPostIds = ids
+                posts.indices.forEach { index ->
+                    val postId = posts[index].firebaseId
+                    val shouldBeSaved = postId != null && postId in ids
+                    if (posts[index].isSaved != shouldBeSaved) {
+                        posts[index] = posts[index].copy(isSaved = shouldBeSaved)
+                    }
+                }
+            },
+            onFailure = { error -> infoBannerMessage = error }
+        )
+        onDispose {
+            postsListener?.remove()
+            savedPostsListener?.remove()
+        }
     }
 
     val unreadNotificationsCount = notifications.count { !it.isRead }
@@ -1821,33 +2109,29 @@ private fun NadeemMainScreen(
                                     Button(
                                         onClick = {
                                             val text = newPostText.trim()
-                                            if (text.isNotEmpty() || draftPostAttachment.kind != MediaKind.NONE) {
-                                                nextId++
-                                                val finalText = text.ifEmpty {
-                                                    if (draftPostAttachment.kind == MediaKind.VIDEO) "شارك مقطع فيديو"
-                                                    else "شارك صورة"
+                                            if (draftPostAttachment.kind != MediaKind.NONE) {
+                                                infoBannerMessage = "نشر الصور والفيديوهات يحتاج تفعيل Firebase Storage أولاً."
+                                            } else if (text.isNotEmpty() && !isPublishingPost) {
+                                                isPublishingPost = true
+                                                feedService.publishPost(currentUserName, text) { error ->
+                                                    isPublishingPost = false
+                                                    if (error != null) {
+                                                        infoBannerMessage = error
+                                                    } else {
+                                                        newPostText = ""
+                                                    }
                                                 }
-                                                posts.add(
-                                                    0,
-                                                    PostItem(
-                                                        id = nextId,
-                                                        author = currentUserName,
-                                                        timeAgo = "الآن",
-                                                        content = finalText,
-                                                        attachment = draftPostAttachment,
-                                                        reactionsCount = 0,
-                                                        myReaction = ReactionKind.NONE,
-                                                        comments = emptyList()
-                                                    )
-                                                )
-                                                newPostText = ""
-                                                draftPostAttachment = MediaAttachment()
                                             }
                                         },
+                                        enabled = !isPublishingPost,
                                         shape = RoundedCornerShape(14.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = MauvePrimary)
                                     ) {
-                                        Text("نشر", color = Color.White, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            if (isPublishingPost) "جارٍ النشر..." else "نشر",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
                                 }
                             }
@@ -1923,9 +2207,24 @@ private fun NadeemMainScreen(
                                     }
                                     IconButton(
                                         onClick = {
-                                            if (index != -1) {
-                                                val cur = posts[index]
-                                                posts[index] = cur.copy(isSaved = !cur.isSaved)
+                                            val postId = post.firebaseId
+                                            if (postId == null) {
+                                                infoBannerMessage = "لا يمكن حفظ هذا المنشور حالياً."
+                                            } else {
+                                                val save = !post.isSaved
+                                                feedService.setSaved(postId, save) { error ->
+                                                    if (error != null) {
+                                                        infoBannerMessage = error
+                                                    } else {
+                                                        val currentIndex = posts.indexOfFirst {
+                                                            it.firebaseId == postId
+                                                        }
+                                                        if (currentIndex != -1) {
+                                                            posts[currentIndex] =
+                                                                posts[currentIndex].copy(isSaved = save)
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     ) {
@@ -2000,13 +2299,13 @@ private fun NadeemMainScreen(
                                             ).forEach { (kind, label) ->
                                                 TextButton(
                                                     onClick = {
-                                                        if (index != -1) {
-                                                            val cur = posts[index]
-                                                            val hadReaction = cur.myReaction != ReactionKind.NONE
-                                                            posts[index] = cur.copy(
-                                                                myReaction = kind,
-                                                                reactionsCount = if (hadReaction) cur.reactionsCount else cur.reactionsCount + 1
-                                                            )
+                                                        val postId = post.firebaseId
+                                                        if (postId == null) {
+                                                            infoBannerMessage = "لا يمكن التفاعل مع هذا المنشور حالياً."
+                                                        } else {
+                                                            feedService.setReaction(postId, kind) { error ->
+                                                                if (error != null) infoBannerMessage = error
+                                                            }
                                                         }
                                                         activeReactionPickerPostId = null
                                                     }
@@ -2032,18 +2331,18 @@ private fun NadeemMainScreen(
                                             .clip(RoundedCornerShape(12.dp))
                                             .combinedClickable(
                                                 onClick = {
-                                                    if (index != -1) {
-                                                        val cur = posts[index]
-                                                        val targetReaction = if (cur.myReaction == ReactionKind.NONE) {
+                                                    val postId = post.firebaseId
+                                                    if (postId == null) {
+                                                        infoBannerMessage = "لا يمكن التفاعل مع هذا المنشور حالياً."
+                                                    } else {
+                                                        val targetReaction = if (post.myReaction == ReactionKind.NONE) {
                                                             ReactionKind.LOVE
                                                         } else {
                                                             ReactionKind.NONE
                                                         }
-                                                        val delta = if (targetReaction != ReactionKind.NONE) 1 else -1
-                                                        posts[index] = cur.copy(
-                                                            myReaction = targetReaction,
-                                                            reactionsCount = (cur.reactionsCount + delta).coerceAtLeast(0)
-                                                        )
+                                                        feedService.setReaction(postId, targetReaction) { error ->
+                                                            if (error != null) infoBannerMessage = error
+                                                        }
                                                     }
                                                 },
                                                 onLongClick = {
@@ -2093,24 +2392,9 @@ private fun NadeemMainScreen(
 
                                     TextButton(
                                         onClick = {
-                                            if (index != -1) {
-                                                val cur = posts[index]
-                                                posts[index] = cur.copy(sharesCount = cur.sharesCount + 1)
-                                                nextId++
-                                                posts.add(
-                                                    0,
-                                                    PostItem(
-                                                        id = nextId,
-                                                        author = currentUserName,
-                                                        timeAgo = "الآن",
-                                                        content = cur.content,
-                                                        sharedFrom = cur.author,
-                                                        attachment = cur.attachment,
-                                                        reactionsCount = 0,
-                                                        comments = emptyList()
-                                                    )
-                                                )
-                                                infoBannerMessage = "تمت مشاركة منشور ${cur.author} على صفحتك."
+                                            feedService.sharePost(post, currentUserName) { error ->
+                                                infoBannerMessage = error
+                                                    ?: "تمت مشاركة منشور ${post.author} على صفحتك."
                                             }
                                         },
                                         shape = RoundedCornerShape(12.dp)
@@ -2658,13 +2942,22 @@ private fun NadeemMainScreen(
                             onClick = {
                                 val clean = commentInput.trim()
                                 if (clean.isNotEmpty()) {
-                                    posts[postIndex] = targetPost.copy(
-                                        comments = targetPost.comments + PostComment(
-                                            author = currentUserName,
+                                    val postFirebaseId = targetPost.firebaseId
+                                    if (postFirebaseId == null) {
+                                        infoBannerMessage = "لا يمكن التعليق على هذا المنشور حالياً."
+                                    } else {
+                                        feedService.addComment(
+                                            postId = postFirebaseId,
+                                            authorName = currentUserName,
                                             text = clean
-                                        )
-                                    )
-                                    commentInput = ""
+                                        ) { error ->
+                                            if (error != null) {
+                                                infoBannerMessage = error
+                                            } else {
+                                                commentInput = ""
+                                            }
+                                        }
+                                    }
                                 }
                             },
                             shape = RoundedCornerShape(12.dp),
