@@ -59,7 +59,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.UserProfileChangeRequest
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -352,7 +354,8 @@ private class FirebaseAccountService {
                                     city = document.getString("city").orEmpty(),
                                     lastMessage = "",
                                     isOnline = false,
-                                    isFriend = false
+                                    isFriend = false,
+                                    firebaseUid = document.id
                                 )
                             }
                         }
@@ -384,6 +387,145 @@ private class FirebaseAccountService {
                 onComplete(error.localizedMessage ?: "تعذر مزامنة ملف الحساب.")
             }
     }
+}
+
+private class FirebaseChatService {
+    private val auth = FirebaseAuth.getInstance()
+    private val firestore = FirebaseFirestore.getInstance()
+    private var messageListener: ListenerRegistration? = null
+    private var activeChatId: String? = null
+
+    fun listen(
+        otherUserUid: String,
+        onMessages: (List<ChatBubble>) -> Unit,
+        onFailure: (String) -> Unit
+    ) {
+        val currentUser = auth.currentUser
+        if (currentUser == null || otherUserUid == currentUser.uid) {
+            onFailure("تعذر بدء المحادثة: الحساب غير متاح.")
+            return
+        }
+
+        val chatId = chatId(currentUser.uid, otherUserUid)
+        activeChatId = chatId
+        messageListener?.remove()
+        val chat = firestore.collection("chats").document(chatId)
+        chat.set(
+            mapOf(
+                "participants" to listOf(currentUser.uid, otherUserUid).sorted(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ),
+            SetOptions.merge()
+        ).addOnSuccessListener {
+            if (activeChatId != chatId) return@addOnSuccessListener
+            messageListener = chat.collection("messages")
+                .orderBy("sentAt")
+                .limitToLast(300)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        onFailure(error.localizedMessage ?: "تعذر تحميل الرسائل.")
+                    } else if (snapshot != null) {
+                        val messages = snapshot.documents.mapNotNull { document ->
+                            val senderUid = document.getString("senderUid") ?: return@mapNotNull null
+                            ChatBubble(
+                                senderName = document.getString("senderName") ?: "مستخدم",
+                                text = document.getString("text").orEmpty(),
+                                timeText = "الآن",
+                                isMe = senderUid == currentUser.uid,
+                                messageId = document.id
+                            )
+                        }
+                        onMessages(messages)
+                    }
+                }
+        }.addOnFailureListener { error ->
+            if (activeChatId == chatId) {
+                onFailure(error.localizedMessage ?: "تعذر فتح المحادثة.")
+            }
+        }
+    }
+
+    fun stopListening() {
+        activeChatId = null
+        messageListener?.remove()
+        messageListener = null
+    }
+
+    fun sendText(
+        otherUserUid: String,
+        text: String,
+        onComplete: (String?) -> Unit
+    ) {
+        val sender = auth.currentUser
+        if (sender == null || otherUserUid == sender.uid) {
+            onComplete("تعذر إرسال الرسالة: الحساب غير متاح.")
+            return
+        }
+
+        val chatId = chatId(sender.uid, otherUserUid)
+        val chat = firestore.collection("chats").document(chatId)
+        val participants = listOf(sender.uid, otherUserUid).sorted()
+        chat.set(
+            mapOf(
+                "participants" to participants,
+                "updatedAt" to FieldValue.serverTimestamp(),
+                "lastMessage" to text.trim()
+            ),
+            SetOptions.merge()
+        ).addOnSuccessListener {
+            chat.collection("messages").add(
+                mapOf(
+                    "senderUid" to sender.uid,
+                    "senderName" to (sender.displayName ?: "مستخدم"),
+                    "text" to text.trim(),
+                    "sentAt" to FieldValue.serverTimestamp()
+                )
+            ).addOnSuccessListener {
+                onComplete(null)
+            }.addOnFailureListener { error ->
+                onComplete(error.localizedMessage ?: "تعذر إرسال الرسالة.")
+            }
+        }.addOnFailureListener { error ->
+            onComplete(error.localizedMessage ?: "تعذر فتح المحادثة.")
+        }
+    }
+
+    fun clearMessages(otherUserUid: String, onComplete: (String?) -> Unit) {
+        val currentUid = auth.currentUser?.uid
+        if (currentUid == null || otherUserUid == currentUid) {
+            onComplete("تعذر مسح المحادثة: الحساب غير متاح.")
+            return
+        }
+
+        val messages = firestore.collection("chats")
+            .document(chatId(currentUid, otherUserUid))
+            .collection("messages")
+
+        fun deleteNextPage() {
+            messages.limit(400).get()
+                .addOnSuccessListener { snapshot ->
+                    if (snapshot.isEmpty) {
+                        onComplete(null)
+                    } else {
+                        val batch = firestore.batch()
+                        snapshot.documents.forEach { batch.delete(it.reference) }
+                        batch.commit()
+                            .addOnSuccessListener { deleteNextPage() }
+                            .addOnFailureListener { error ->
+                                onComplete(error.localizedMessage ?: "تعذر مسح المحادثة.")
+                            }
+                    }
+                }
+                .addOnFailureListener { error ->
+                    onComplete(error.localizedMessage ?: "تعذر تحميل المحادثة للمسح.")
+                }
+        }
+
+        deleteNextPage()
+    }
+
+    private fun chatId(firstUid: String, secondUid: String): String =
+        listOf(firstUid, secondUid).sorted().joinToString("_")
 }
 
 private data class StoryItem(
@@ -425,7 +567,8 @@ private data class FriendItem(
     val isRequested: Boolean = false,
     val isBlocked: Boolean = false,
     val isMuted: Boolean = false,
-    val hideStatus: Boolean = false
+    val hideStatus: Boolean = false,
+    val firebaseUid: String? = null
 )
 
 private data class GroupItem(
@@ -442,7 +585,8 @@ private data class ChatBubble(
     val text: String,
     val timeText: String,
     val isMe: Boolean,
-    val attachment: MediaAttachment = MediaAttachment()
+    val attachment: MediaAttachment = MediaAttachment(),
+    val messageId: String? = null
 )
 
 private data class ActiveCallState(
@@ -1056,6 +1200,7 @@ private fun NadeemMainScreen(
     var infoBannerMessage by remember { mutableStateOf<String?>(null) }
 
     val context = LocalContext.current
+    val chatService = remember { FirebaseChatService() }
 
     val savedAccount = remember(currentUserEmail, currentUserName) {
         authStorage.findAccount(currentUserEmail)
@@ -1189,6 +1334,7 @@ private fun NadeemMainScreen(
 
         NadeemFullChatScreen(
             friend = activeFriend,
+            chatService = chatService,
             bubbles = currentBubbles,
             onBubblesChange = { updatedBubbles ->
                 chatHistories[activeFriend.id] = updatedBubbles
@@ -2777,6 +2923,7 @@ private fun NadeemFullGroupChatScreen(
 @Composable
 private fun NadeemFullChatScreen(
     friend: FriendItem,
+    chatService: FirebaseChatService,
     bubbles: List<ChatBubble>,
     onBubblesChange: (List<ChatBubble>) -> Unit,
     onBack: () -> Unit,
@@ -2791,6 +2938,24 @@ private fun NadeemFullChatScreen(
     var showFriendInfoDialog by remember(friend.id) { mutableStateOf(false) }
     var showChatSearchBar by remember(friend.id) { mutableStateOf(false) }
     var chatSearchQuery by remember(friend.id) { mutableStateOf("") }
+    var chatError by remember(friend.id) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(friend.firebaseUid) {
+        val firebaseUid = friend.firebaseUid
+        if (firebaseUid == null) {
+            chatError = "تعذر فتح المحادثة: لم يتم العثور على حساب Firebase لهذا المستخدم."
+        } else {
+            chatService.listen(
+                otherUserUid = firebaseUid,
+                onMessages = onBubblesChange,
+                onFailure = { chatError = it }
+            )
+        }
+    }
+
+    DisposableEffect(friend.firebaseUid) {
+        onDispose { chatService.stopListening() }
+    }
 
     val visibleBubbles = bubbles.filter { b ->
         val q = chatSearchQuery.trim()
@@ -3052,22 +3217,21 @@ private fun NadeemFullChatScreen(
                                     .clickable {
                                         val clean = replyText.trim()
                                         if (clean.isNotEmpty() || draftAttachment.kind != MediaKind.NONE) {
-                                            val summary = clean.ifEmpty {
-                                                if (draftAttachment.kind == MediaKind.VIDEO) "أرسل مقطع فيديو"
-                                                else "أرسل صورة"
+                                            val otherUid = friend.firebaseUid
+                                            if (draftAttachment.kind != MediaKind.NONE) {
+                                                chatError = "رفع الصور والفيديوهات يحتاج تفعيل Firebase Storage أولاً."
+                                            } else if (otherUid == null) {
+                                                chatError = "تعذر إرسال الرسالة: حساب المستلم غير متاح."
+                                            } else {
+                                                chatService.sendText(otherUid, clean) { error ->
+                                                    if (error != null) {
+                                                        chatError = error
+                                                    } else {
+                                                        onLastMessageChange(clean)
+                                                        replyText = ""
+                                                    }
+                                                }
                                             }
-                                            onBubblesChange(
-                                                bubbles + ChatBubble(
-                                                    senderName = "أنا",
-                                                    text = summary,
-                                                    timeText = "الآن",
-                                                    isMe = true,
-                                                    attachment = draftAttachment
-                                                )
-                                            )
-                                            onLastMessageChange(summary)
-                                            replyText = ""
-                                            draftAttachment = MediaAttachment()
                                         }
                                     }
                             ) {
@@ -3214,8 +3378,15 @@ private fun NadeemFullChatScreen(
                         }
                         OutlinedButton(
                             onClick = {
-                                onBubblesChange(emptyList())
-                                showFriendInfoDialog = false
+                                val otherUid = friend.firebaseUid
+                                if (otherUid == null) {
+                                    chatError = "تعذر مسح المحادثة: حساب المستخدم غير متاح."
+                                } else {
+                                    chatService.clearMessages(otherUid) { error ->
+                                        chatError = error
+                                        if (error == null) showFriendInfoDialog = false
+                                    }
+                                }
                             },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp)
@@ -3232,6 +3403,19 @@ private fun NadeemFullChatScreen(
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text("تم", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    chatError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { chatError = null },
+            title = { Text("تنبيه المحادثة", color = MauveDark, fontWeight = FontWeight.Bold) },
+            text = { Text(message, color = TextDark) },
+            confirmButton = {
+                TextButton(onClick = { chatError = null }) {
+                    Text("حسناً", color = MauvePrimary)
                 }
             }
         )
