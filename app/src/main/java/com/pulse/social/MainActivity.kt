@@ -1,9 +1,13 @@
 package com.pulse.social
 
 import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,6 +71,18 @@ private val NadeemColorScheme = lightColorScheme(
     onSurface = TextDark,
     surfaceVariant = Color(0xFFE6F1F3),
     onSurfaceVariant = TextMuted
+)
+
+private enum class MediaKind {
+    NONE,
+    IMAGE,
+    VIDEO
+}
+
+private data class MediaAttachment(
+    val kind: MediaKind = MediaKind.NONE,
+    val uriString: String? = null,
+    val label: String = ""
 )
 
 private data class SavedAccount(
@@ -159,6 +175,7 @@ private data class PostItem(
     val author: String,
     val timeAgo: String,
     val content: String,
+    val attachment: MediaAttachment = MediaAttachment(),
     val likesCount: Int,
     val comments: List<PostComment> = emptyList(),
     val isLiked: Boolean = false
@@ -188,13 +205,22 @@ private data class ChatBubble(
     val senderName: String,
     val text: String,
     val timeText: String,
-    val isMe: Boolean
+    val isMe: Boolean,
+    val attachment: MediaAttachment = MediaAttachment()
 )
 
 private data class ActiveCallState(
     val contactName: String,
     val isVideoCall: Boolean
 )
+
+private fun uriToDisplayLabel(uri: Uri?, defaultKind: MediaKind): String {
+    if (uri == null) return if (defaultKind == MediaKind.VIDEO) "فيديو مرفق" else "صورة مرفقة"
+    val last = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
+    return if (!last.isNullOrBlank() && last.length <= 36) last
+    else if (defaultKind == MediaKind.VIDEO) "مقطع فيديو من الجهاز"
+    else "صورة من الجهاز"
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -261,6 +287,74 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaPreviewCard(
+    attachment: MediaAttachment,
+    onRemove: (() -> Unit)? = null,
+    onPreviewClick: (() -> Unit)? = null,
+    darkSurface: Boolean = false
+) {
+    if (attachment.kind == MediaKind.NONE) return
+
+    val isVideo = attachment.kind == MediaKind.VIDEO
+    val bgColor = if (darkSurface) Color.White.copy(alpha = 0.16f) else TurquoiseLight.copy(alpha = 0.65f)
+    val fgColor = if (darkSurface) Color.White else TurquoiseDark
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = bgColor,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onPreviewClick != null) Modifier.clickable(onClick = onPreviewClick) else Modifier)
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isVideo) TurquoiseDark else TurquoisePrimary),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isVideo) Icons.Filled.PlayCircle else Icons.Filled.Image,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isVideo) "فيديو مرفق" else "صورة مرفقة",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = fgColor
+                )
+                Text(
+                    text = attachment.label.ifBlank { if (isVideo) "مقطع فيديو" else "صورة" },
+                    fontSize = 12.sp,
+                    color = if (darkSurface) Color.White.copy(alpha = 0.85f) else TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (onRemove != null) {
+                IconButton(onClick = onRemove, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "إزالة المرفق",
+                        tint = fgColor,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -577,9 +671,9 @@ private fun NadeemMainScreen(
     onUserNameUpdated: (String) -> Unit,
     onLogout: () -> Unit
 ) {
-    // 0: الرئيسية، 1: الأصدقاء، 2: المجموعات، 3: الدردشة، 4: حسابي
     var selectedTab by remember { mutableIntStateOf(0) }
     var newPostText by remember { mutableStateOf("") }
+    var draftPostAttachment by remember { mutableStateOf(MediaAttachment()) }
     var nextId by remember { mutableIntStateOf(200) }
     var activeCall by remember { mutableStateOf<ActiveCallState?>(null) }
     var activeCommentPostId by remember { mutableStateOf<Int?>(null) }
@@ -587,6 +681,30 @@ private fun NadeemMainScreen(
     var activeGroupChat by remember { mutableStateOf<GroupItem?>(null) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var infoBannerMessage by remember { mutableStateOf<String?>(null) }
+
+    val postImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            draftPostAttachment = MediaAttachment(
+                kind = MediaKind.IMAGE,
+                uriString = uri.toString(),
+                label = uriToDisplayLabel(uri, MediaKind.IMAGE)
+            )
+        }
+    }
+
+    val postVideoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            draftPostAttachment = MediaAttachment(
+                kind = MediaKind.VIDEO,
+                uriString = uri.toString(),
+                label = uriToDisplayLabel(uri, MediaKind.VIDEO)
+            )
+        }
+    }
 
     val savedAccount = remember(currentUserEmail, currentUserName) {
         authStorage.findAccount(currentUserEmail)
@@ -947,29 +1065,88 @@ private fun NadeemMainScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
+
+                                if (draftPostAttachment.kind != MediaKind.NONE) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    MediaPreviewCard(
+                                        attachment = draftPostAttachment,
+                                        onRemove = { draftPostAttachment = MediaAttachment() }
+                                    )
+                                }
+
                                 Spacer(modifier = Modifier.height(10.dp))
+                                HorizontalDivider(color = SoftBackground)
+                                Spacer(modifier = Modifier.height(8.dp))
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                postImagePicker.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Image,
+                                                contentDescription = "إضافة صورة",
+                                                tint = TurquoisePrimary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("صورة", color = TurquoiseDark, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = {
+                                                postVideoPicker.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Videocam,
+                                                contentDescription = "إضافة فيديو",
+                                                tint = TurquoiseDark,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("فيديو", color = TurquoiseDark, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+
                                     Button(
                                         onClick = {
                                             val text = newPostText.trim()
-                                            if (text.isNotEmpty()) {
+                                            if (text.isNotEmpty() || draftPostAttachment.kind != MediaKind.NONE) {
                                                 nextId++
+                                                val finalText = text.ifEmpty {
+                                                    if (draftPostAttachment.kind == MediaKind.VIDEO) "شارك مقطع فيديو"
+                                                    else "شارك صورة"
+                                                }
                                                 posts.add(
                                                     0,
                                                     PostItem(
                                                         id = nextId,
                                                         author = currentUserName,
                                                         timeAgo = "الآن",
-                                                        content = text,
+                                                        content = finalText,
+                                                        attachment = draftPostAttachment,
                                                         likesCount = 0,
                                                         comments = emptyList(),
                                                         isLiked = false
                                                     )
                                                 )
                                                 newPostText = ""
+                                                draftPostAttachment = MediaAttachment()
                                             }
                                         },
                                         shape = RoundedCornerShape(14.dp),
@@ -1032,6 +1209,20 @@ private fun NadeemMainScreen(
                                     lineHeight = 23.sp,
                                     color = TextDark
                                 )
+
+                                if (post.attachment.kind != MediaKind.NONE) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    MediaPreviewCard(
+                                        attachment = post.attachment,
+                                        onPreviewClick = {
+                                            infoBannerMessage =
+                                                if (post.attachment.kind == MediaKind.VIDEO)
+                                                    "معاينة الفيديو: ${post.attachment.label}"
+                                                else
+                                                    "معاينة الصورة: ${post.attachment.label}"
+                                        }
+                                    )
+                                }
 
                                 Spacer(modifier = Modifier.height(14.dp))
                                 HorizontalDivider(color = SoftBackground)
@@ -1324,7 +1515,12 @@ private fun NadeemMainScreen(
             FacebookStyleGroupChatSheet(
                 group = group,
                 currentUserName = currentUserName,
-                onDismiss = { activeGroupChat = null }
+                onDismiss = { activeGroupChat = null },
+                onPreviewAttachment = { att ->
+                    infoBannerMessage =
+                        if (att.kind == MediaKind.VIDEO) "فيديو في المجموعة: ${att.label}"
+                        else "صورة في المجموعة: ${att.label}"
+                }
             )
         }
 
@@ -1427,9 +1623,20 @@ private fun NadeemMainScreen(
         }
 
         activeChatFriend?.let { friend ->
+            val friendIdx = people.indexOfFirst { it.id == friend.id }
             FacebookStyleChatSheet(
                 friend = friend,
                 onDismiss = { activeChatFriend = null },
+                onLastMessageChange = { newLast ->
+                    if (friendIdx != -1) {
+                        people[friendIdx] = people[friendIdx].copy(lastMessage = newLast)
+                    }
+                },
+                onPreviewAttachment = { att ->
+                    infoBannerMessage =
+                        if (att.kind == MediaKind.VIDEO) "فيديو في المحادثة: ${att.label}"
+                        else "صورة في المحادثة: ${att.label}"
+                },
                 onStartVoiceCall = {
                     activeChatFriend = null
                     activeCall = ActiveCallState(friend.name, isVideoCall = false)
@@ -1667,9 +1874,11 @@ private fun FacebookStyleGroupsTab(
 private fun FacebookStyleGroupChatSheet(
     group: GroupItem,
     currentUserName: String,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onPreviewAttachment: (MediaAttachment) -> Unit
 ) {
     var msgText by remember(group.id) { mutableStateOf("") }
+    var draftAttachment by remember(group.id) { mutableStateOf(MediaAttachment()) }
     var bubbles by remember(group.id) {
         mutableStateOf(
             listOf(
@@ -1677,6 +1886,30 @@ private fun FacebookStyleGroupChatSheet(
                 ChatBubble("كريم حسن", "شاركونا أفكاركم هنا", "17:50", isMe = false)
             )
         )
+    }
+
+    val groupImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            draftAttachment = MediaAttachment(
+                kind = MediaKind.IMAGE,
+                uriString = uri.toString(),
+                label = uriToDisplayLabel(uri, MediaKind.IMAGE)
+            )
+        }
+    }
+
+    val groupVideoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            draftAttachment = MediaAttachment(
+                kind = MediaKind.VIDEO,
+                uriString = uri.toString(),
+                label = uriToDisplayLabel(uri, MediaKind.VIDEO)
+            )
+        }
     }
 
     ModalBottomSheet(
@@ -1688,7 +1921,7 @@ private fun FacebookStyleGroupChatSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.84f)
+                .fillMaxHeight(0.86f)
         ) {
             Row(
                 modifier = Modifier
@@ -1748,12 +1981,21 @@ private fun FacebookStyleGroupChatSheet(
                             color = if (bubble.isMe) TurquoisePrimary else CardSurface,
                             shadowElevation = 1.dp
                         ) {
-                            Text(
-                                text = bubble.text,
-                                color = if (bubble.isMe) Color.White else TextDark,
-                                fontSize = 14.sp,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                            )
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                if (bubble.attachment.kind != MediaKind.NONE) {
+                                    MediaPreviewCard(
+                                        attachment = bubble.attachment,
+                                        onPreviewClick = { onPreviewAttachment(bubble.attachment) },
+                                        darkSurface = bubble.isMe
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                }
+                                Text(
+                                    text = bubble.text,
+                                    color = if (bubble.isMe) Color.White else TextDark,
+                                    fontSize = 14.sp
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(bubble.timeText, fontSize = 10.sp, color = TextMuted)
@@ -1761,42 +2003,83 @@ private fun FacebookStyleGroupChatSheet(
                 }
             }
 
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(CardSurface)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
-                OutlinedTextField(
-                    value = msgText,
-                    onValueChange = { msgText = it },
-                    placeholder = { Text("اكتب رسالة للمجموعة...", fontSize = 14.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Surface(
-                    shape = CircleShape,
-                    color = TurquoisePrimary,
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clickable {
-                            val clean = msgText.trim()
-                            if (clean.isNotEmpty()) {
-                                bubbles = bubbles + ChatBubble(currentUserName, clean, "الآن", isMe = true)
-                                msgText = ""
-                            }
-                        }
+                if (draftAttachment.kind != MediaKind.NONE) {
+                    MediaPreviewCard(
+                        attachment = draftAttachment,
+                        onRemove = { draftAttachment = MediaAttachment() }
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "إرسال",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
+                    IconButton(
+                        onClick = {
+                            groupImagePicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                    ) {
+                        Icon(Icons.Outlined.Image, contentDescription = "إرسال صورة", tint = TurquoisePrimary)
+                    }
+                    IconButton(
+                        onClick = {
+                            groupVideoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                            )
+                        }
+                    ) {
+                        Icon(Icons.Outlined.Videocam, contentDescription = "إرسال فيديو", tint = TurquoiseDark)
+                    }
+                    OutlinedTextField(
+                        value = msgText,
+                        onValueChange = { msgText = it },
+                        placeholder = { Text("اكتب رسالة للمجموعة...", fontSize = 14.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = TurquoisePrimary,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clickable {
+                                val clean = msgText.trim()
+                                if (clean.isNotEmpty() || draftAttachment.kind != MediaKind.NONE) {
+                                    val finalText = clean.ifEmpty {
+                                        if (draftAttachment.kind == MediaKind.VIDEO) "أرسل مقطع فيديو"
+                                        else "أرسل صورة"
+                                    }
+                                    bubbles = bubbles + ChatBubble(
+                                        senderName = currentUserName,
+                                        text = finalText,
+                                        timeText = "الآن",
+                                        isMe = true,
+                                        attachment = draftAttachment
+                                    )
+                                    msgText = ""
+                                    draftAttachment = MediaAttachment()
+                                }
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "إرسال",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -2056,10 +2339,13 @@ private fun FacebookStyleFriendsTab(
 private fun FacebookStyleChatSheet(
     friend: FriendItem,
     onDismiss: () -> Unit,
+    onLastMessageChange: (String) -> Unit,
+    onPreviewAttachment: (MediaAttachment) -> Unit,
     onStartVoiceCall: () -> Unit,
     onStartVideoCall: () -> Unit
 ) {
     var replyText by remember(friend.id) { mutableStateOf("") }
+    var draftAttachment by remember(friend.id) { mutableStateOf(MediaAttachment()) }
     var bubbles by remember(friend.id) {
         mutableStateOf(
             listOf(
@@ -2067,6 +2353,30 @@ private fun FacebookStyleChatSheet(
                 ChatBubble(friend.name, friend.lastMessage, "17:55", isMe = false)
             )
         )
+    }
+
+    val chatImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            draftAttachment = MediaAttachment(
+                kind = MediaKind.IMAGE,
+                uriString = uri.toString(),
+                label = uriToDisplayLabel(uri, MediaKind.IMAGE)
+            )
+        }
+    }
+
+    val chatVideoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            draftAttachment = MediaAttachment(
+                kind = MediaKind.VIDEO,
+                uriString = uri.toString(),
+                label = uriToDisplayLabel(uri, MediaKind.VIDEO)
+            )
+        }
     }
 
     ModalBottomSheet(
@@ -2078,7 +2388,7 @@ private fun FacebookStyleChatSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.84f)
+                .fillMaxHeight(0.86f)
         ) {
             Row(
                 modifier = Modifier
@@ -2162,12 +2472,21 @@ private fun FacebookStyleChatSheet(
                             color = if (bubble.isMe) TurquoisePrimary else CardSurface,
                             shadowElevation = 1.dp
                         ) {
-                            Text(
-                                text = bubble.text,
-                                color = if (bubble.isMe) Color.White else TextDark,
-                                fontSize = 14.sp,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                            )
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                if (bubble.attachment.kind != MediaKind.NONE) {
+                                    MediaPreviewCard(
+                                        attachment = bubble.attachment,
+                                        onPreviewClick = { onPreviewAttachment(bubble.attachment) },
+                                        darkSurface = bubble.isMe
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                }
+                                Text(
+                                    text = bubble.text,
+                                    color = if (bubble.isMe) Color.White else TextDark,
+                                    fontSize = 14.sp
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -2179,42 +2498,84 @@ private fun FacebookStyleChatSheet(
                 }
             }
 
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(CardSurface)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
-                OutlinedTextField(
-                    value = replyText,
-                    onValueChange = { replyText = it },
-                    placeholder = { Text("اكتب رسالة في نديم...", fontSize = 14.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Surface(
-                    shape = CircleShape,
-                    color = TurquoisePrimary,
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clickable {
-                            val clean = replyText.trim()
-                            if (clean.isNotEmpty()) {
-                                bubbles = bubbles + ChatBubble("أنا", clean, "الآن", isMe = true)
-                                replyText = ""
-                            }
-                        }
+                if (draftAttachment.kind != MediaKind.NONE) {
+                    MediaPreviewCard(
+                        attachment = draftAttachment,
+                        onRemove = { draftAttachment = MediaAttachment() }
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "إرسال",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
+                    IconButton(
+                        onClick = {
+                            chatImagePicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                    ) {
+                        Icon(Icons.Outlined.Image, contentDescription = "إرسال صورة", tint = TurquoisePrimary)
+                    }
+                    IconButton(
+                        onClick = {
+                            chatVideoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                            )
+                        }
+                    ) {
+                        Icon(Icons.Outlined.Videocam, contentDescription = "إرسال فيديو", tint = TurquoiseDark)
+                    }
+                    OutlinedTextField(
+                        value = replyText,
+                        onValueChange = { replyText = it },
+                        placeholder = { Text("اكتب رسالة في نديم...", fontSize = 14.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = TurquoisePrimary,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clickable {
+                                val clean = replyText.trim()
+                                if (clean.isNotEmpty() || draftAttachment.kind != MediaKind.NONE) {
+                                    val summary = clean.ifEmpty {
+                                        if (draftAttachment.kind == MediaKind.VIDEO) "أرسل مقطع فيديو"
+                                        else "أرسل صورة"
+                                    }
+                                    bubbles = bubbles + ChatBubble(
+                                        senderName = "أنا",
+                                        text = summary,
+                                        timeText = "الآن",
+                                        isMe = true,
+                                        attachment = draftAttachment
+                                    )
+                                    onLastMessageChange(summary)
+                                    replyText = ""
+                                    draftAttachment = MediaAttachment()
+                                }
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "إرسال",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
