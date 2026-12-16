@@ -10,7 +10,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,6 +20,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,7 +44,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -54,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -294,6 +297,11 @@ private fun loadImageBitmapFromUri(context: Context, uriString: String?): ImageB
     }
 }
 
+private fun findAppIconResId(context: Context): Int {
+    val resId = context.resources.getIdentifier("ic_nadeem_logo", "drawable", context.packageName)
+    return if (resId != 0) resId else 0
+}
+
 private fun reactionLabel(reaction: ReactionKind): String {
     return when (reaction) {
         ReactionKind.LOVE -> "أحببته ❤️"
@@ -312,9 +320,47 @@ private fun reactionColor(reaction: ReactionKind): Color {
     }
 }
 
+@Composable
+private fun NadeemBrandBadge(
+    sizeDp: Int = 38,
+    fallbackText: String = "ن",
+    fontSizeSp: Int = 18
+) {
+    val context = LocalContext.current
+    val iconResId = remember { findAppIconResId(context) }
+
+    if (iconResId != 0) {
+        Image(
+            painter = painterResource(id = iconResId),
+            contentDescription = "أيقونة نديم",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(sizeDp.dp)
+                .clip(CircleShape)
+                .border(1.5.dp, MauveLight, CircleShape)
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .size(sizeDp.dp)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(MauvePrimary, MauveDark))),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = fallbackText,
+                color = Color.White,
+                fontSize = fontSizeSp.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+    }
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         try {
             setContent {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -522,6 +568,7 @@ private fun NadeemAuthScreen(
                     )
                 )
             )
+            .imePadding()
             .padding(horizontal = 20.dp, vertical = 24.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -532,27 +579,16 @@ private fun NadeemAuthScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Surface(
-                modifier = Modifier.size(92.dp),
+                modifier = Modifier.size(96.dp),
                 shape = CircleShape,
                 color = CardSurface,
                 shadowElevation = 10.dp
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(MauveLight, CardSurface)
-                            )
-                        )
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    Text(
-                        text = "نديم",
-                        color = MauvePrimary,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
+                    NadeemBrandBadge(sizeDp = 92, fallbackText = "نديم", fontSizeSp = 24)
                 }
             }
 
@@ -916,78 +952,29 @@ private fun NadeemMainScreen(
 
     val stories = remember {
         mutableStateListOf(
-            StoryItem(1, "قصتك", "+", listOf(MauvePrimary, MauveAccent), isAddStory = true),
-            StoryItem(2, "سارة", "س", listOf(Color(0xFF7B4BB8), Color(0xFF4A2574)), note = "أجواء جميلة اليوم في نديم"),
-            StoryItem(3, "كريم", "ك", listOf(Color(0xFF6A3EA1), Color(0xFF9C6ADE)), note = "نختبر المكالمات والواجهات الجديدة"),
-            StoryItem(4, "ليلى", "ل", listOf(Color(0xFF8E5CD0), Color(0xFF532C82)), note = "صباح النشاط والتواصل"),
-            StoryItem(5, "طارق", "ط", listOf(Color(0xFF4A2574), Color(0xFF8E5CD0)), note = "تواصل سريع وسلس")
+            StoryItem(1, "قصتك", "+", listOf(MauvePrimary, MauveAccent), isAddStory = true)
         )
     }
 
     val posts = remember {
-        mutableStateListOf(
-            PostItem(
-                id = 1,
-                author = "سارة المنصور",
-                timeAgo = "منذ 15 دقيقة",
-                content = "أهلاً بالجميع في منصة nadeem! واجهة عصرية ناعمة وتجربة تواصل مميزة جداً.",
-                reactionsCount = 24,
-                myReaction = ReactionKind.LOVE,
-                comments = listOf(PostComment("كريم حسن", "واجهة مرتبة وأنيقة جداً!")),
-                sharesCount = 3
-            ),
-            PostItem(
-                id = 2,
-                author = "كريم حسن",
-                timeAgo = "منذ ساعة",
-                content = "أضفنا تفاعل أحببته، المشاركة والحفظ، وشاشة محادثة كاملة لتجربة متكاملة على نديم.",
-                reactionsCount = 41,
-                myReaction = ReactionKind.NONE,
-                comments = listOf(PostComment("سارة المنصور", "خطوة رائعة جداً")),
-                sharesCount = 5
-            )
-        )
+        mutableStateListOf<PostItem>()
     }
 
+    // إزالة الأشخاص الوهميين: القائمة تبدأ فارغة وتُعرض الحقيقيون فقط
     val people = remember {
-        mutableStateListOf(
-            FriendItem(1, "سارة المنصور", 12, "دمشق", "شفت التحديث الجديد لـ nadeem؟", isOnline = true, isFriend = true),
-            FriendItem(2, "كريم حسن", 8, "حلب", "ممتاز، الواجهة طالعة حديثة جداً", isOnline = true, isFriend = true),
-            FriendItem(3, "ليلى محمود", 5, "حمص", "يعطيك العافية على التصميم", isOnline = false, isFriend = true),
-            FriendItem(4, "رامي الخالد", 14, "دمشق", "أهلاً بك في نديم", isOnline = true, isFriend = false),
-            FriendItem(5, "نور الدين", 6, "اللاذقية", "مرحباً صديقي", isOnline = false, isFriend = false),
-            FriendItem(6, "هبة العمر", 9, "دمشق", "كيف حالك اليوم؟", isOnline = true, isFriend = false)
-        )
+        mutableStateListOf<FriendItem>()
     }
 
     val chatHistories = remember {
-        mutableStateMapOf<Int, List<ChatBubble>>().apply {
-            put(
-                1,
-                listOf(
-                    ChatBubble("سارة المنصور", "أهلاً بك! كيف يمكنني مساعدتك اليوم؟", "17:50", isMe = false),
-                    ChatBubble("سارة المنصور", "شفت التحديث الجديد لـ nadeem؟", "17:55", isMe = false)
-                )
-            )
-        }
+        mutableStateMapOf<Int, List<ChatBubble>>()
     }
 
     val groups = remember {
-        mutableStateListOf(
-            GroupItem(1, "مجتمع مطوري نديم", "مناقشة التطوير، الواجهات، والأفكار الجديدة", 128, isJoined = true, accentColor = MauvePrimary),
-            GroupItem(2, "أصدقاء دمشق والشرق", "لقاءات، أخبار، وتواصل يومي بين الأعضاء", 340, isJoined = true, accentColor = MauveDark),
-            GroupItem(3, "تصميم وواجهات عصرية", "مشاركة التصاميم والألوان واللمسات الجمالية", 86, isJoined = false, accentColor = MauveAccent),
-            GroupItem(4, "نادي القراءة والحوار", "كتب، مقالات، ونقاشات أسبوعية ممتعة", 64, isJoined = false, accentColor = Color(0xFF532C82))
-        )
+        mutableStateListOf<GroupItem>()
     }
 
     val notifications = remember {
-        mutableStateListOf(
-            AppNotification(1, "سارة المنصور", "أبدت تفاعل أحببته ❤️ على منشورك الأخير", "منذ 5 دقائق", NotificationKind.LOVE, isRead = false),
-            AppNotification(2, "كريم حسن", "علّق على منشورك: خطوة رائعة جداً", "منذ 22 دقيقة", NotificationKind.COMMENT, isRead = false),
-            AppNotification(3, "رامي الخالد", "أرسل لك طلب إضافة صديق", "منذ ساعة", NotificationKind.FRIEND, isRead = false),
-            AppNotification(4, "مجتمع مطوري نديم", "تم نشر تحديث جديد في المجموعة", "منذ ساعتين", NotificationKind.GROUP, isRead = true)
-        )
+        mutableStateListOf<AppNotification>()
     }
 
     val unreadNotificationsCount = notifications.count { !it.isRead }
@@ -997,10 +984,7 @@ private fun NadeemMainScreen(
 
     if (activeFriend != null) {
         val friendIdx = people.indexOfFirst { it.id == activeFriend.id }
-        val currentBubbles = chatHistories[activeFriend.id] ?: listOf(
-            ChatBubble(activeFriend.name, "أهلاً بك! كيف يمكنني مساعدتك اليوم؟", "17:50", isMe = false),
-            ChatBubble(activeFriend.name, activeFriend.lastMessage, "17:55", isMe = false)
-        )
+        val currentBubbles = chatHistories[activeFriend.id] ?: emptyList()
 
         NadeemFullChatScreen(
             friend = activeFriend,
@@ -1048,22 +1032,7 @@ private fun NadeemMainScreen(
                     TopAppBar(
                         title = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.linearGradient(listOf(MauvePrimary, MauveDark))
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "ن",
-                                        color = Color.White,
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                }
+                                NadeemBrandBadge(sizeDp = 36, fallbackText = "ن", fontSizeSp = 18)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "nadeem",
@@ -1105,7 +1074,13 @@ private fun NadeemMainScreen(
                                     .padding(end = 6.dp)
                                     .size(38.dp)
                                     .clickable {
-                                        activeChatFriendId = people.firstOrNull { it.isFriend }?.id
+                                        val firstFriend = people.firstOrNull { it.isFriend }
+                                        if (firstFriend != null) {
+                                            activeChatFriendId = firstFriend.id
+                                        } else {
+                                            selectedTab = 1
+                                            infoBannerMessage = "لا يوجد أصدقاء مضافون بعد لفتح محادثة."
+                                        }
                                     }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -1532,6 +1507,27 @@ private fun NadeemMainScreen(
                         }
                     }
 
+                    if (visiblePosts.isEmpty()) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = CardSurface,
+                                shadowElevation = 1.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp)
+                            ) {
+                                Text(
+                                    text = "لا توجد منشورات معروضة حالياً. ابدأ بنشر أول منشور لك على نديم.",
+                                    color = TextMuted,
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(20.dp)
+                                )
+                            }
+                        }
+                    }
+
                     items(visiblePosts, key = { it.id }) { post ->
                         val index = posts.indexOfFirst { it.id == post.id }
                         val activeColor = reactionColor(post.myReaction)
@@ -1849,7 +1845,7 @@ private fun NadeemMainScreen(
                     coverUri = coverUriString,
                     friendsCount = people.count { it.isFriend },
                     groupsCount = groups.count { it.isJoined },
-                    postsCount = posts.count { it.author == currentUserName } + 12,
+                    postsCount = posts.count { it.author == currentUserName },
                     innerPadding = innerPadding,
                     onPickAvatarClick = {
                         avatarImagePicker.launch(
@@ -2355,12 +2351,16 @@ private fun NadeemFullGroupChatScreen(
     var msgText by remember(group.id) { mutableStateOf("") }
     var draftAttachment by remember(group.id) { mutableStateOf(MediaAttachment()) }
     var bubbles by remember(group.id) {
-        mutableStateOf(
-            listOf(
-                ChatBubble("سارة المنصور", "أهلاً بكم في مجموعة ${group.name} 👋", "17:45", isMe = false),
-                ChatBubble("كريم حسن", "شاركونا أفكاركم هنا", "17:50", isMe = false)
-            )
-        )
+        mutableStateOf(emptyList<ChatBubble>())
+    }
+
+    val listState = rememberLazyListState()
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+
+    LaunchedEffect(bubbles.size, imeBottom) {
+        if (bubbles.isNotEmpty()) {
+            listState.animateScrollToItem(bubbles.size - 1)
+        }
     }
 
     val groupImagePicker = rememberLauncherForActivityResult(
@@ -2427,6 +2427,7 @@ private fun NadeemFullGroupChatScreen(
             HorizontalDivider(color = MauveSoftBg)
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -2591,6 +2592,15 @@ private fun NadeemFullChatScreen(
         q.isEmpty() || b.text.contains(q, ignoreCase = true)
     }
 
+    val listState = rememberLazyListState()
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+
+    LaunchedEffect(visibleBubbles.size, imeBottom) {
+        if (visibleBubbles.isNotEmpty()) {
+            listState.animateScrollToItem(visibleBubbles.size - 1)
+        }
+    }
+
     val chatImagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
@@ -2618,7 +2628,7 @@ private fun NadeemFullChatScreen(
     Surface(
         modifier = Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.ime),
+            .imePadding(),
         color = MauveSoftBg
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -2737,6 +2747,7 @@ private fun NadeemFullChatScreen(
             }
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -3114,14 +3125,35 @@ private fun FacebookStyleFriendsTab(
             }
         }
 
-        if (filterMode == 0 || filterMode == 1) {
+        if (filteredPeople.isEmpty()) {
             item {
-                Text(
-                    text = "قائمة الأصدقاء",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MauveDark
-                )
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = CardSurface,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "لا يوجد أشخاص وهميون في القائمة حالياً، وستظهر الحسابات الحقيقية هنا عند إضافتها أو ربط قاعدة البيانات.",
+                        color = TextMuted,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(20.dp)
+                    )
+                }
+            }
+        }
+
+        if (filterMode == 0 || filterMode == 1) {
+            if (friendsList.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "قائمة الأصدقاء",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MauveDark
+                    )
+                }
             }
             items(friendsList, key = { "friend_${it.id}" }) { friend ->
                 Surface(
@@ -3209,13 +3241,15 @@ private fun FacebookStyleFriendsTab(
         }
 
         if (filterMode == 0 || filterMode == 2) {
-            item {
-                Text(
-                    text = "أشخاص قد تعرفهم (إضافة صديق)",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MauveDark
-                )
+            if (suggestionsList.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "أشخاص قد تعرفهم (إضافة صديق)",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MauveDark
+                    )
+                }
             }
             items(suggestionsList, key = { "sug_${it.id}" }) { person ->
                 val idx = people.indexOfFirst { it.id == person.id }
@@ -3342,6 +3376,25 @@ private fun FacebookStyleGroupsTab(
             }
         }
 
+        if (groups.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = CardSurface,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "لا توجد مجموعات حالياً. اضغط على (إنشاء مجموعة) لبدء مجموعة جديدة.",
+                        color = TextMuted,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(20.dp)
+                    )
+                }
+            }
+        }
+
         items(groups, key = { it.id }) { group ->
             val idx = groups.indexOfFirst { it.id == group.id }
             Surface(
@@ -3458,6 +3511,25 @@ private fun FacebookStyleNotificationsTab(
                         color = MauvePrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp
+                    )
+                }
+            }
+        }
+
+        if (notifications.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = CardSurface,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "لا توجد إشعارات حالياً.",
+                        color = TextMuted,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(20.dp)
                     )
                 }
             }
