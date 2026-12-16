@@ -244,7 +244,10 @@ private data class FriendItem(
     val lastMessage: String,
     val isOnline: Boolean,
     val isFriend: Boolean = true,
-    val isRequested: Boolean = false
+    val isRequested: Boolean = false,
+    val isBlocked: Boolean = false,
+    val isMuted: Boolean = false,
+    val hideStatus: Boolean = false
 )
 
 private data class GroupItem(
@@ -806,7 +809,8 @@ private fun NadeemMainScreen(
     onLogout: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
-    var searchQuery by remember { mutableStateOf("") }
+    var showTopFriendSearchBar by remember { mutableStateOf(false) }
+    var topFriendSearchQuery by remember { mutableStateOf("") }
     var showOnlySavedPosts by remember { mutableStateOf(false) }
     var newPostText by remember { mutableStateOf("") }
     var draftPostAttachment by remember { mutableStateOf(MediaAttachment()) }
@@ -977,14 +981,7 @@ private fun NadeemMainScreen(
 
     val unreadNotificationsCount = notifications.count { !it.isRead }
 
-    val visiblePosts = posts.filter { item ->
-        val matchesSaved = !showOnlySavedPosts || item.isSaved
-        val q = searchQuery.trim()
-        val matchesQuery = q.isEmpty() ||
-            item.author.contains(q, ignoreCase = true) ||
-            item.content.contains(q, ignoreCase = true)
-        matchesSaved && matchesQuery
-    }
+    val visiblePosts = posts.filter { item -> !showOnlySavedPosts || item.isSaved }
 
     Scaffold(
         topBar = {
@@ -992,102 +989,137 @@ private fun NadeemMainScreen(
                 color = CardSurface,
                 shadowElevation = 2.dp
             ) {
-                TopAppBar(
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.linearGradient(listOf(MauvePrimary, MauveDark))
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    TopAppBar(
+                        title = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(listOf(MauvePrimary, MauveDark))
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "ن",
+                                        color = Color.White,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "ن",
-                                    color = Color.White,
-                                    fontSize = 18.sp,
+                                    text = "nadeem",
+                                    color = MauvePrimary,
+                                    fontSize = 24.sp,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "nadeem",
-                                color = MauvePrimary,
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                    },
-                    actions = {
-                        Surface(
-                            shape = CircleShape,
-                            color = MauveSoftBg,
-                            modifier = Modifier
-                                .padding(end = 6.dp)
-                                .size(38.dp)
-                                .clickable {
-                                    activeChatFriend = people.firstOrNull { it.isFriend }
-                                }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ChatBubbleOutline,
-                                    contentDescription = "المحادثة",
-                                    tint = MauveDark,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = MauveSoftBg,
-                            modifier = Modifier
-                                .padding(end = 6.dp)
-                                .size(38.dp)
-                                .clickable { showSettingsSheet = true }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Settings,
-                                    contentDescription = "الإعدادات",
-                                    tint = MauveDark,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = MauveLight,
-                            modifier = Modifier
-                                .padding(end = 10.dp)
-                                .size(38.dp)
-                                .clickable { selectedTab = 4 }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                if (avatarBitmap != null) {
-                                    Image(
-                                        bitmap = avatarBitmap!!,
-                                        contentDescription = currentUserName,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(CircleShape)
-                                    )
-                                } else {
-                                    Text(
-                                        text = currentUserName.take(1).ifEmpty { "ن" },
-                                        color = MauveDark,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp
+                        },
+                        actions = {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (showTopFriendSearchBar) MauveLight else MauveSoftBg,
+                                modifier = Modifier
+                                    .padding(end = 6.dp)
+                                    .size(38.dp)
+                                    .clickable {
+                                        showTopFriendSearchBar = !showTopFriendSearchBar
+                                        if (showTopFriendSearchBar) {
+                                            selectedTab = 1
+                                        } else {
+                                            topFriendSearchQuery = ""
+                                        }
+                                    }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (showTopFriendSearchBar) Icons.Filled.Close else Icons.Outlined.Search,
+                                        contentDescription = "بحث عن أصدقاء",
+                                        tint = MauveDark,
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = CardSurface)
-                )
+                            Surface(
+                                shape = CircleShape,
+                                color = MauveSoftBg,
+                                modifier = Modifier
+                                    .padding(end = 6.dp)
+                                    .size(38.dp)
+                                    .clickable {
+                                        activeChatFriend = people.firstOrNull { it.isFriend }
+                                    }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ChatBubbleOutline,
+                                        contentDescription = "المحادثة",
+                                        tint = MauveDark,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = MauveLight,
+                                modifier = Modifier
+                                    .padding(end = 10.dp)
+                                    .size(38.dp)
+                                    .clickable { selectedTab = 4 }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (avatarBitmap != null) {
+                                        Image(
+                                            bitmap = avatarBitmap!!,
+                                            contentDescription = currentUserName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(CircleShape)
+                                        )
+                                    } else {
+                                        Text(
+                                            text = currentUserName.take(1).ifEmpty { "ن" },
+                                            color = MauveDark,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = CardSurface)
+                    )
+
+                    AnimatedVisibility(visible = showTopFriendSearchBar) {
+                        OutlinedTextField(
+                            value = topFriendSearchQuery,
+                            onValueChange = {
+                                topFriendSearchQuery = it
+                                if (selectedTab != 1) selectedTab = 1
+                            },
+                            placeholder = { Text("ابحث عن أصدقاء بالاسم أو المدينة...", fontSize = 13.sp, color = TextMuted) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.PersonSearch, contentDescription = null, tint = MauvePrimary)
+                            },
+                            trailingIcon = {
+                                if (topFriendSearchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { topFriendSearchQuery = "" }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "مسح البحث", tint = TextMuted)
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
             }
         },
         bottomBar = {
@@ -1192,40 +1224,28 @@ private fun NadeemMainScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
-                        Surface(
-                            color = CardSurface,
-                            shape = RoundedCornerShape(18.dp),
-                            shadowElevation = 1.dp,
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
+                                .padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                OutlinedTextField(
-                                    value = searchQuery,
-                                    onValueChange = { searchQuery = it },
-                                    placeholder = { Text("ابحث في منشورات نديم...", fontSize = 13.sp, color = TextMuted) },
-                                    leadingIcon = {
-                                        Icon(Icons.Outlined.Search, contentDescription = null, tint = MauvePrimary)
-                                    },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f)
+                            Text(
+                                text = "آخر المنشورات",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = TextDark
+                            )
+                            FilterChip(
+                                selected = showOnlySavedPosts,
+                                onClick = { showOnlySavedPosts = !showOnlySavedPosts },
+                                label = { Text("المحفوظة", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MauvePrimary,
+                                    selectedLabelColor = Color.White
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                FilterChip(
-                                    selected = showOnlySavedPosts,
-                                    onClick = { showOnlySavedPosts = !showOnlySavedPosts },
-                                    label = { Text("المحفوظة", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MauvePrimary,
-                                        selectedLabelColor = Color.White
-                                    )
-                                )
-                            }
+                            )
                         }
                     }
 
@@ -1721,6 +1741,8 @@ private fun NadeemMainScreen(
             1 -> {
                 FacebookStyleFriendsTab(
                     people = people,
+                    searchQuery = topFriendSearchQuery,
+                    onSearchQueryChange = { topFriendSearchQuery = it },
                     innerPadding = innerPadding,
                     onOpenChat = { friend -> activeChatFriend = friend },
                     onStartCall = { friend, isVideo ->
@@ -2172,12 +2194,18 @@ private fun NadeemMainScreen(
 
         activeChatFriend?.let { friend ->
             val friendIdx = people.indexOfFirst { it.id == friend.id }
+            val liveFriend = if (friendIdx != -1) people[friendIdx] else friend
             FacebookStyleChatSheet(
-                friend = friend,
+                friend = liveFriend,
                 onDismiss = { activeChatFriend = null },
                 onLastMessageChange = { newLast ->
                     if (friendIdx != -1) {
                         people[friendIdx] = people[friendIdx].copy(lastMessage = newLast)
+                    }
+                },
+                onUpdateFriendSettings = { updated ->
+                    if (friendIdx != -1) {
+                        people[friendIdx] = updated
                     }
                 },
                 onPreviewAttachment = { att ->
@@ -2189,11 +2217,11 @@ private fun NadeemMainScreen(
                 },
                 onStartVoiceCall = {
                     activeChatFriend = null
-                    activeCall = ActiveCallState(friend.name, isVideoCall = false)
+                    activeCall = ActiveCallState(liveFriend.name, isVideoCall = false)
                 },
                 onStartVideoCall = {
                     activeChatFriend = null
-                    activeCall = ActiveCallState(friend.name, isVideoCall = true)
+                    activeCall = ActiveCallState(liveFriend.name, isVideoCall = true)
                 }
             )
         }
@@ -2566,14 +2594,13 @@ private fun FacebookStyleGroupChatSheet(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Surface(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding(),
                 color = CardSurface
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -2750,14 +2777,23 @@ private fun FacebookStyleGroupChatSheet(
 @Composable
 private fun FacebookStyleFriendsTab(
     people: MutableList<FriendItem>,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
     innerPadding: PaddingValues,
     onOpenChat: (FriendItem) -> Unit,
     onStartCall: (FriendItem, Boolean) -> Unit
 ) {
     var filterMode by remember { mutableIntStateOf(0) }
 
-    val friendsList = people.filter { it.isFriend }
-    val suggestionsList = people.filter { !it.isFriend }
+    val q = searchQuery.trim()
+    val filteredPeople = people.filter { item ->
+        q.isEmpty() ||
+            item.name.contains(q, ignoreCase = true) ||
+            item.city.contains(q, ignoreCase = true)
+    }
+
+    val friendsList = filteredPeople.filter { it.isFriend }
+    val suggestionsList = filteredPeople.filter { !it.isFriend }
 
     LazyColumn(
         modifier = Modifier
@@ -2772,6 +2808,31 @@ private fun FacebookStyleFriendsTab(
                 fontSize = 22.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = TextDark
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                placeholder = { Text("ابحث عن صديق بالاسم أو المدينة...", fontSize = 13.sp, color = TextMuted) },
+                leadingIcon = {
+                    Icon(Icons.Outlined.Search, contentDescription = null, tint = MauvePrimary)
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchQueryChange("") }) {
+                            Icon(Icons.Filled.Close, contentDescription = "مسح البحث", tint = TextMuted)
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MauvePrimary,
+                    unfocusedBorderColor = MauvePrimary.copy(alpha = 0.25f),
+                    focusedContainerColor = CardSurface,
+                    unfocusedContainerColor = CardSurface
+                ),
+                modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2999,12 +3060,16 @@ private fun FacebookStyleChatSheet(
     friend: FriendItem,
     onDismiss: () -> Unit,
     onLastMessageChange: (String) -> Unit,
+    onUpdateFriendSettings: (FriendItem) -> Unit,
     onPreviewAttachment: (MediaAttachment) -> Unit,
     onStartVoiceCall: () -> Unit,
     onStartVideoCall: () -> Unit
 ) {
     var replyText by remember(friend.id) { mutableStateOf("") }
     var draftAttachment by remember(friend.id) { mutableStateOf(MediaAttachment()) }
+    var showFriendInfoDialog by remember(friend.id) { mutableStateOf(false) }
+    var showChatSearchBar by remember(friend.id) { mutableStateOf(false) }
+    var chatSearchQuery by remember(friend.id) { mutableStateOf("") }
     var bubbles by remember(friend.id) {
         mutableStateOf(
             listOf(
@@ -3012,6 +3077,11 @@ private fun FacebookStyleChatSheet(
                 ChatBubble(friend.name, friend.lastMessage, "17:55", isMe = false)
             )
         )
+    }
+
+    val visibleBubbles = bubbles.filter { b ->
+        val q = chatSearchQuery.trim()
+        q.isEmpty() || b.text.contains(q, ignoreCase = true)
     }
 
     val chatImagePicker = rememberLauncherForActivityResult(
@@ -3040,14 +3110,13 @@ private fun FacebookStyleChatSheet(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Surface(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding(),
                 color = MauveSoftBg
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -3056,73 +3125,120 @@ private fun FacebookStyleChatSheet(
                         shadowElevation = 2.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .statusBarsPadding()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(onClick = onDismiss) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                    contentDescription = "رجوع",
-                                    tint = TextDark
-                                )
-                            }
-                            Box(contentAlignment = Alignment.BottomEnd) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.linearGradient(listOf(MauvePrimary, MauveDark))
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = friend.name.take(1),
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 17.sp
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(onClick = onDismiss) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = "رجوع",
+                                        tint = TextDark
                                     )
                                 }
-                                if (friend.isOnline) {
+                                Box(contentAlignment = Alignment.BottomEnd) {
                                     Box(
                                         modifier = Modifier
-                                            .size(12.dp)
+                                            .size(44.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFF2ECC71))
-                                            .border(2.dp, CardSurface, CircleShape)
+                                            .background(
+                                                Brush.linearGradient(listOf(MauvePrimary, MauveDark))
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = friend.name.take(1),
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 17.sp
+                                        )
+                                    }
+                                    if (friend.isOnline && !friend.hideStatus) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(12.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF2ECC71))
+                                                .border(2.dp, CardSurface, CircleShape)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { showFriendInfoDialog = true }
+                                        .padding(vertical = 2.dp, horizontal = 4.dp)
+                                ) {
+                                    Text(
+                                        text = friend.name,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = TextDark,
+                                        fontSize = 16.sp
+                                    )
+                                    Text(
+                                        text = when {
+                                            friend.isBlocked -> "محظور"
+                                            friend.hideStatus -> "الخصوصية مفعّلة • اضغط للخيارات"
+                                            friend.isOnline -> "نشط الآن • نديم"
+                                            else -> "غير متصل"
+                                        },
+                                        fontSize = 12.sp,
+                                        color = if (friend.isBlocked) LoveColor else if (friend.isOnline && !friend.hideStatus) MauvePrimary else TextMuted
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        showChatSearchBar = !showChatSearchBar
+                                        if (!showChatSearchBar) chatSearchQuery = ""
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Search,
+                                        contentDescription = "بحث في المحادثة",
+                                        tint = MauveDark
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onStartVoiceCall,
+                                    enabled = !friend.isBlocked
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Call,
+                                        contentDescription = "مكالمة صوتية",
+                                        tint = if (friend.isBlocked) TextMuted else MauvePrimary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onStartVideoCall,
+                                    enabled = !friend.isBlocked
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Videocam,
+                                        contentDescription = "مكالمة فيديو",
+                                        tint = if (friend.isBlocked) TextMuted else MauveDark
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = friend.name,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = TextDark,
-                                    fontSize = 16.sp
-                                )
-                                Text(
-                                    text = if (friend.isOnline) "نشط الآن • نديم" else "غير متصل",
-                                    fontSize = 12.sp,
-                                    color = if (friend.isOnline) MauvePrimary else TextMuted
-                                )
-                            }
-                            IconButton(onClick = onStartVoiceCall) {
-                                Icon(
-                                    imageVector = Icons.Filled.Call,
-                                    contentDescription = "مكالمة صوتية",
-                                    tint = MauvePrimary
-                                )
-                            }
-                            IconButton(onClick = onStartVideoCall) {
-                                Icon(
-                                    imageVector = Icons.Filled.Videocam,
-                                    contentDescription = "مكالمة فيديو",
-                                    tint = MauveDark
+
+                            AnimatedVisibility(visible = showChatSearchBar) {
+                                OutlinedTextField(
+                                    value = chatSearchQuery,
+                                    onValueChange = { chatSearchQuery = it },
+                                    placeholder = { Text("ابحث داخل الرسائل...", fontSize = 13.sp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 6.dp)
                                 )
                             }
                         }
@@ -3135,7 +3251,7 @@ private fun FacebookStyleChatSheet(
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(bubbles) { bubble ->
+                        items(visibleBubbles) { bubble ->
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalAlignment = if (bubble.isMe) Alignment.Start else Alignment.End
@@ -3189,78 +3305,102 @@ private fun FacebookStyleChatSheet(
                                 .navigationBarsPadding()
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
-                            if (draftAttachment.kind != MediaKind.NONE) {
-                                MediaPreviewCard(
-                                    attachment = draftAttachment,
-                                    onRemove = { draftAttachment = MediaAttachment() },
-                                    imageHeightDp = 120
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        chatImagePicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    }
-                                ) {
-                                    Icon(Icons.Outlined.Image, contentDescription = "إرسال صورة", tint = MauvePrimary)
-                                }
-                                IconButton(
-                                    onClick = {
-                                        chatVideoPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                        )
-                                    }
-                                ) {
-                                    Icon(Icons.Outlined.Videocam, contentDescription = "إرسال فيديو", tint = MauveDark)
-                                }
-                                OutlinedTextField(
-                                    value = replyText,
-                                    onValueChange = { replyText = it },
-                                    placeholder = { Text("اكتب رسالتك...", fontSize = 14.sp) },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(22.dp),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MauvePrimary,
+                            if (friend.isBlocked) {
+                                Row(
                                     modifier = Modifier
-                                        .size(46.dp)
-                                        .clickable {
-                                            val clean = replyText.trim()
-                                            if (clean.isNotEmpty() || draftAttachment.kind != MediaKind.NONE) {
-                                                val summary = clean.ifEmpty {
-                                                    if (draftAttachment.kind == MediaKind.VIDEO) "أرسل مقطع فيديو"
-                                                    else "أرسل صورة"
-                                                }
-                                                bubbles = bubbles + ChatBubble(
-                                                    senderName = "أنا",
-                                                    text = summary,
-                                                    timeText = "الآن",
-                                                    isMe = true,
-                                                    attachment = draftAttachment
-                                                )
-                                                onLastMessageChange(summary)
-                                                replyText = ""
-                                                draftAttachment = MediaAttachment()
-                                            }
-                                        }
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.Send,
-                                            contentDescription = "إرسال",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                    Text(
+                                        text = "لقد قمت بحظر ${friend.name}.",
+                                        color = LoveColor,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            onUpdateFriendSettings(friend.copy(isBlocked = false))
+                                        }
+                                    ) {
+                                        Text("إلغاء الحظر", color = MauvePrimary, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            } else {
+                                if (draftAttachment.kind != MediaKind.NONE) {
+                                    MediaPreviewCard(
+                                        attachment = draftAttachment,
+                                        onRemove = { draftAttachment = MediaAttachment() },
+                                        imageHeightDp = 120
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            chatImagePicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        }
+                                    ) {
+                                        Icon(Icons.Outlined.Image, contentDescription = "إرسال صورة", tint = MauvePrimary)
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            chatVideoPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                            )
+                                        }
+                                    ) {
+                                        Icon(Icons.Outlined.Videocam, contentDescription = "إرسال فيديو", tint = MauveDark)
+                                    }
+                                    OutlinedTextField(
+                                        value = replyText,
+                                        onValueChange = { replyText = it },
+                                        placeholder = { Text("اكتب رسالتك...", fontSize = 14.sp) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(22.dp),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MauvePrimary,
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clickable {
+                                                val clean = replyText.trim()
+                                                if (clean.isNotEmpty() || draftAttachment.kind != MediaKind.NONE) {
+                                                    val summary = clean.ifEmpty {
+                                                        if (draftAttachment.kind == MediaKind.VIDEO) "أرسل مقطع فيديو"
+                                                        else "أرسل صورة"
+                                                    }
+                                                    bubbles = bubbles + ChatBubble(
+                                                        senderName = "أنا",
+                                                        text = summary,
+                                                        timeText = "الآن",
+                                                        isMe = true,
+                                                        attachment = draftAttachment
+                                                    )
+                                                    onLastMessageChange(summary)
+                                                    replyText = ""
+                                                    draftAttachment = MediaAttachment()
+                                                }
+                                            }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                                contentDescription = "إرسال",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -3269,6 +3409,123 @@ private fun FacebookStyleChatSheet(
                 }
             }
         }
+    }
+
+    if (showFriendInfoDialog) {
+        AlertDialog(
+            onDismissRequest = { showFriendInfoDialog = false },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = CardSurface,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(MauveLight),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = friend.name.take(1),
+                            color = MauveDark,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(friend.name, fontWeight = FontWeight.ExtraBold, color = TextDark, fontSize = 17.sp)
+                        Text("المدينة: ${friend.city} • ${friend.mutualFriends} أصدقاء مشتركين", fontSize = 12.sp, color = TextMuted)
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "إعدادات المحادثة والخصوصية",
+                        fontWeight = FontWeight.Bold,
+                        color = MauveDark,
+                        fontSize = 14.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("كتم إشعارات المحادثة", fontSize = 13.sp, color = TextDark)
+                        Switch(
+                            checked = friend.isMuted,
+                            onCheckedChange = { checked ->
+                                onUpdateFriendSettings(friend.copy(isMuted = checked))
+                            },
+                            colors = SwitchDefaults.colors(checkedTrackColor = MauvePrimary)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("خصوصية إخفاء حالة النشاط", fontSize = 13.sp, color = TextDark)
+                        Switch(
+                            checked = friend.hideStatus,
+                            onCheckedChange = { checked ->
+                                onUpdateFriendSettings(friend.copy(hideStatus = checked))
+                            },
+                            colors = SwitchDefaults.colors(checkedTrackColor = MauvePrimary)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("حظر هذا المستخدم", fontSize = 13.sp, color = LoveColor, fontWeight = FontWeight.Bold)
+                        Switch(
+                            checked = friend.isBlocked,
+                            onCheckedChange = { checked ->
+                                onUpdateFriendSettings(friend.copy(isBlocked = checked))
+                            },
+                            colors = SwitchDefaults.colors(checkedTrackColor = LoveColor)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                showChatSearchBar = true
+                                showFriendInfoDialog = false
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("بحث بالرسائل", fontSize = 12.sp, color = MauveDark, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                bubbles = emptyList()
+                                showFriendInfoDialog = false
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("مسح الدردشة", fontSize = 12.sp, color = LoveColor, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showFriendInfoDialog = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = MauvePrimary),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("تم", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
 }
 
